@@ -84,7 +84,7 @@ This skill must maintain a structured install log during first-time setup and re
 When invoked, determine the context: first-time setup, reconnection, or re-authentication.
 
 - **First-time setup:** No `member-index.json` exists locally at `{project_dir}/members/{member_hash}/member-index.json`. The member has not been set up yet.
-- **Re-authentication:** `member-index.json` exists locally (member is set up) but `aifs_auth_status()` returns `authenticated: false`. The credential has expired or been revoked. (A `reason` of `network_error`, `tls_or_proxy_error` or `credential_write_failed` — gdrive 2.11.5+ — is a connection or local-storage problem, not an expired sign-in: report it from `detail` and don't restart the sign-in flow.)
+- **Re-authentication:** `member-index.json` exists locally (member is set up) but `aifs_auth_status()` returns `authenticated: false`. The credential has expired or been revoked. (`needs_auth: false`, or a `reason` of `credential_lock_busy`, `network_error`, `tls_or_proxy_error` or `credential_write_failed`, is a connection or local-storage problem, not an expired sign-in: report it from `detail` and don't restart the sign-in flow.)
 - **Reconnection:** `member-index.json` exists and auth is valid, but the member is explicitly invoking this skill to verify or repair connectivity.
 
 For re-authentication: skip directly to the authentication steps (Steps 2–3), verify connectivity (Step 4), then confirm and exit. Do not re-create the workspace or re-register.
@@ -109,6 +109,13 @@ Call `aifs_auth_status()` to check if the member is already authenticated.
 
 If `authenticated: true`: skip to Step 4. This can happen if the member previously authenticated (e.g., the admin who ran create-org) or if credentials were already configured.
 
+If `authenticated: false` with `needs_auth: false` or one of these reasons (`credential_lock_busy`, `network_error`, `tls_or_proxy_error`, `credential_write_failed`): don't sign in. Say the one line session-start Step 2 would, using the result's `saved_identity` and `detail` (`{email}` = `saved_identity`; `{service}` = Google Drive or OneDrive; `{detail}` = the first sentence of the adapter's `detail`, at most 120 characters):
+- `credential_lock_busy`, or `needs_auth: false` with another reason: "Another agent-index session on this computer is renewing your sign-in right now, so I'm carrying on as {email}. Nothing to do; if a file call fails in the next minute, I'll retry it." (No `saved_identity`: "Another agent-index session on this computer is renewing your sign-in right now, so I'm carrying on with your workspace on this computer. Nothing to do; if a file call fails in the next minute, I'll retry it.")
+- `network_error`, `tls_or_proxy_error`: "I can't reach {service} right now ({detail}). You're still signed in; I'll retry on the next step. If it keeps happening, check your network or VPN."
+- `credential_write_failed`: "I couldn't save your renewed sign-in on this computer ({detail}). You're still signed in for now. If this repeats, check the agent-index folder isn't read-only or full."
+
+Then wait about 10 seconds and call `aifs_auth_status` once more. Signed in now → Step 4. Not signed in for another reason → Step 3. Still busy or unreachable → stop with "I can't check your sign-in right now ({detail}). You don't need to sign in again; try `@ai:member-bootstrap` again in a few minutes."
+
 If `authenticated: false`: proceed to Step 3.
 
 **Step 3 — Authenticate member**
@@ -119,24 +126,34 @@ Call `aifs_authenticate(action="start")` to initiate the flow. The adapter retur
 
 The `status` field from `aifs_authenticate(action="start")` tells you which flow to use:
 
-- `"awaiting_code"` — the adapter expects the member to paste back the URL their browser lands on after sign-in. **This is the normal path in Cowork and any other sandboxed environment**, because the browser running on the member's host cannot reach a callback server running inside our container.
-- `"awaiting_callback"` — the adapter started a loopback callback server and will capture + exchange the code automatically. This happens only on developer-laptop installs where host == container. The member still just needs to sign in and grant access; if the redirect happens to fail, fall back to the paste-URL flow.
+- `"awaiting_code"` — the adapter expects the member to paste back the whole address their browser lands on after sign-in (normal in Cowork; also when port 3939 is busy, `port_busy: true`).
+- `"awaiting_callback"` — outside Cowork, the adapter started a sign-in listener on this computer; the member signs in and the listener saves the sign-in; nothing to paste.
+
+If the response has a `member_message`, show it as written; it already contains the link (gdrive 2.13.0 / onedrive 2.9.0). Otherwise use the text below.
 
 **Google Drive:**
 Surface: "To connect to your org's shared storage, you'll need to sign in with your Google account. I'll give you a URL to open in your browser."
 
 Present the OAuth URL from the `aifs_authenticate` response.
 
-If `status` is `"awaiting_code"`: instruct the member: "Click this link, sign in with your Google account, and grant access. The browser will try to redirect to a `localhost` URL that won't load — that's expected. Copy the full URL from your browser's address bar and paste it back here." When the member pastes the URL (or just the code), call `aifs_authenticate(action="complete", auth_code="{pasted value}")` — the adapter will extract the code itself whether they pasted the full URL or just the code value.
+If `status` is `"awaiting_code"`: instruct the member: "Click this link, sign in with your Google account, and grant access. The browser will try to redirect to a `localhost` URL that won't load — that's expected. Copy the whole address from your browser's address bar (it starts with `http://localhost:3939/`) and paste it here." When the member pastes it, call `aifs_authenticate(action="complete", auth_code="{pasted address}")`. If it fails, see "Refusals" below.
 
-If `status` is `"awaiting_callback"`: instruct the member: "Click this link, sign in with your Google account, and grant access. You'll see a success page when the handshake completes." Wait for the member to confirm they saw the success page, then call `aifs_authenticate(action="complete")` to verify. If they report the redirect failed, ask them to paste the full URL from their browser instead and call `aifs_authenticate(action="complete", auth_code="{pasted URL}")`.
+If `status` is `"awaiting_callback"`: instruct the member: "Click this link, sign in with your Google account, and grant access. You'll see a success page when the handshake completes." Wait for the member to confirm they saw the success page, then call `aifs_authenticate(action="complete")` to verify. If it answers `status: "awaiting_callback"` again (nothing received within 20 seconds), show its `member_message` ("I haven't received your sign-in yet. If you've finished signing in, copy the whole address from your browser's address bar (it starts with `http://localhost:3939/`) and paste it here; otherwise open the link and sign in: {url}.") and use what the member pastes as `auth_code`; if they say they've now signed in, call `complete` with no `auth_code` again. On an older adapter (gdrive 2.12.0), if `complete` with no `auth_code` fails with `AUTH_FAILED` "No authorization code provided" and no `pending_kept` field, call `aifs_auth_status` first: signed in → carry on; otherwise ask for the pasted whole address. If they report the redirect failed, ask them to paste the whole address from the browser's address bar instead and call `aifs_authenticate(action="complete", auth_code="{pasted address}")`. If it fails, see "Refusals" below.
+
+**Refusals (both statuses, both backends):**
+- `start` fails with `reason: "pending_not_saved"`: show its `member_message` and stop; call `start` again only when the member asks.
+- `complete` fails with an error that has both a `pending_kept` field and a `member_message` (a refusal: `whole_url_required`, `state_mismatch`, `no_pending_sign_in`, `code_missing`, `provider_error`, or an expired code on gdrive 2.13.0 / onedrive 2.9.0): show its `member_message`. Then:
+  - `pending_kept: true`: don't call `start`. After `awaiting_code`, wait for the whole address. After `awaiting_callback` (the sign-in listener is still waiting), when the member says they've signed in again, call `complete` with no `auth_code`; if they paste an address instead, pass it as `auth_code`.
+  - `pending_kept: false`: call `start` without `force` and give the member the new link: show the new response's `member_message` if it has one; otherwise add the instruction for its status (`awaiting_code`: "Afterwards your browser opens a `localhost` page that won't load; that's expected. Copy the whole address from your browser's address bar (it starts with `http://localhost:3939/`) and paste it here."; `awaiting_callback`: "I'll pick up the sign-in as soon as you finish; there's no need to paste anything back.").
+- An error with `pending_kept` but no `member_message` (a token-exchange failure such as `redirect_uri_mismatch`, or Microsoft rejecting the public-client flow) is not a refusal: handle it under "If authentication fails" below. The sign-in is still waiting, so don't call `start`. If the error names a setting (redirect URI, public-client flow), don't ask for the address again until it is fixed.
+- An error with no `pending_kept` field: if it has `needs_auth: false` or a `reason` of `credential_lock_busy`, `network_error` or `tls_or_proxy_error`, it is busy or unreachable, not a failed sign-in: wait a few seconds and repeat the same call once (`complete` with the same `auth_code`, or with none after `awaiting_callback`); if it fails the same way again, stop with "I can't finish your sign-in right now ({detail}). You don't need to start again; try `@ai:member-bootstrap` again in a few minutes." Never call `start` for it. Any other error with no `pending_kept` field (an older adapter, or a `start` that failed), except gdrive 2.12.0's "No authorization code provided" after `awaiting_callback`, which is handled above: handle it under "If authentication fails" below.
 
 **Microsoft OneDrive/SharePoint:**
 Surface: "To connect to your org's shared storage, you'll need to sign in with your Microsoft account. I'll give you a URL to open in your browser."
 
-Present the OAuth URL from the `aifs_authenticate` response. Follow the same paste-URL logic as Google Drive above, adjusted for Microsoft sign-in.
+Present the OAuth URL from the `aifs_authenticate` response. Follow the same logic as Google Drive above (both statuses, and "Refusals"), adjusted for Microsoft sign-in.
 
-> **Do not re-issue `start` once a sign-in is in progress (bug `20260615-8d20ea22-pkcerestart`).** After you have shown the member the auth URL, the next call must be `aifs_authenticate(action="complete", auth_code="{pasted value}")` — do **NOT** call `aifs_authenticate(action="start")` again. A second `start` used to regenerate the PKCE challenge and invalidate the code the member had already obtained, forcing a second sign-in. (The onedrive adapter 2.1.0+ now reuses a still-fresh verifier so an accidental restart is harmless, but the correct flow is still: start once, then complete.) If `complete` fails because the code expired (codes are valid ~10 min), only THEN issue a fresh `start`.
+> **Do not re-issue `start` once a sign-in is in progress (bug `20260615-8d20ea22-pkcerestart`).** After you have shown the member the auth URL, the next call must be `aifs_authenticate(action="complete")` — with the pasted whole address as `auth_code` after `awaiting_code`, or with no `auth_code` after `awaiting_callback` — do **NOT** call `aifs_authenticate(action="start")` again. A second `start` used to regenerate the PKCE challenge and invalidate the code the member had already obtained, forcing a second sign-in. (The onedrive adapter 2.1.0+ now reuses a still-fresh verifier so an accidental restart is harmless, but the correct flow is still: start once, then complete.) If `complete` fails because the code expired (codes are valid ~10 min) and the error has no `pending_kept` field (an older adapter), or a `complete` refusal says `pending_kept: false`, or "If authentication fails" below says to (an unclassified error with no `pending_kept` field), only THEN issue a `start` (without `force`). To start over with a different account, call `start` with `force: true`.
 
 > **OneDrive license/provisioning prerequisite (memberlicense).** A member's private OneDrive space (`Agent-Index-Private`) requires a OneDrive-inclusive M365 license — included by default in Business Standard/Premium and E3, so most members already have it. If `ensure-my-drive-space` later reports a license/provisioning problem, surface the message the adapter returns (it distinguishes "no OneDrive license — ask your admin" from "not signed in yet — sign in once at office.com"). A member without a OneDrive license can still use org **shared** collections via site membership; only owned-content (member-space) collections need the personal space.
 
@@ -151,8 +168,10 @@ After authentication completes, verify via `aifs_auth_status()`. If `authenticat
 
 If authentication fails: check the error details and handle accordingly:
 
-- If the error includes `retryable: true` (expired or already-used authorization code): the code expired before it could be exchanged. This is the most common failure — surface: "The sign-in code expired. This happens if there's a delay. Let me generate a fresh link." Then immediately call `aifs_authenticate(action="start")` again to get a new URL. Do not ask the member to re-enter any configuration.
-- If the error mentions `redirect_uri_mismatch`: this is a configuration issue. Surface: "There's a configuration mismatch with the sign-in setup. Please contact your org admin — they'll need to update the OAuth settings."
+- If the error includes `retryable: true` and no `pending_kept` field (an expired or already-used code on an older adapter; from gdrive 2.13.0 / onedrive 2.9.0 that error carries `pending_kept: true` and is handled under "Refusals" above): the code expired before it could be exchanged. This is the most common failure — surface: "The sign-in code expired. This happens if there's a delay. Let me give you the link again." Then immediately call `aifs_authenticate(action="start")` again to get a new URL. Do not ask the member to re-enter any configuration.
+- If the error mentions `redirect_uri_mismatch` or "redirect URI mismatch": this is a configuration issue. Surface: "There's a configuration mismatch with the sign-in setup. Please contact your org admin — they'll need to update the OAuth settings."
+- If the error has `pending_kept: true`, no `member_message`, and names another setting (for example "Allow public client flows"): surface: "There's a problem with your org's sign-in setup ({message}). Please contact your org admin." and stop. Any other error with `pending_kept: true` and no `member_message` (for example a network failure during the exchange): ask the member to open the same link again, sign in and paste the new address, and call `complete` with it; don't call `start`. (An error with both `pending_kept` and `member_message` is a refusal: see "Refusals" above.)
+- Any other error with no `pending_kept` field (an older adapter, a `start` that failed, or an exchange error the adapter didn't classify), except a busy or unreachable one and gdrive 2.12.0's "No authorization code provided" after `awaiting_callback` (both handled in Step 3 above): surface the message and call `aifs_authenticate(action="start")` once more without `force` (while the sign-in is still waiting it returns the same link); if that fails too, surface it and suggest contacting the org admin.
 
 Other common issues:
 - Wrong Google account: "Make sure you're signing in with the account your org admin shared access with."
@@ -341,7 +360,7 @@ Do not re-create the workspace, re-register, or re-run preferences/setup.
 
 When triggered by session-start (because `aifs_auth_status()` returned `authenticated: false`):
 
-> "Your remote filesystem credentials have expired. Let me help you reconnect."
+(session-start has already told the member that they need to sign in again; don't repeat it.)
 
 Then run the re-authentication flow. Keep it minimal — the member did not ask for this.
 
@@ -350,7 +369,7 @@ Then run the re-authentication flow. Keep it minimal — the member did not ask 
 This skill is designed for members who may have no technical background. The authentication step is the most technical part — frame it in terms of actions, not concepts.
 
 "Sign in with your Google account" — not "Complete the OAuth2 authorization flow."
-"Paste the URL your browser lands on after signing in" — not "Provide the authorization code from the callback."
+"Paste the whole address your browser lands on after signing in" — not "Provide the authorization code from the callback."
 
 When something goes wrong, be specific and actionable. "Contact your org admin" is always an acceptable fallback, but include what to tell them.
 
