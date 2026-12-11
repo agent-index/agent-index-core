@@ -17,6 +17,8 @@ reads_from: null
 writes_to: "/shared/updates/"
 ---
 
+<!-- check22-owned-ids: previous_folder_id -->
+
 ## About This Task
 
 After an admin installs collections, upgrades infrastructure, updates CLAUDE.md, refreshes the adapter bundle, or makes any other org-level change, this task captures what changed and publishes structured update instructions to the remote filesystem. Members then consume these instructions by saying `@ai:update`.
@@ -405,7 +407,7 @@ For each collection in the current `installed_collections`:
 
 Compare `org_roles` arrays. If roles were added, removed, or had their `default_collections` modified: generate an `org-config-update` operation with a `changes` summary listing what shifted.
 
-If no operations were generated (nothing changed since last publish): **first run the Standing Reconciles (6d–6i from Step 6) — unconditional on every publish, `standingreconcileunreachable`** — then surface "Nothing has changed since the last publish on {previous snapshot_date}. No update instructions to generate." Halt.
+If no operations were generated (nothing changed since last publish): **first run the Standing Reconciles (6d–6i from Step 6) — unconditional on every publish, `standingreconcileunreachable`** — then surface "Nothing has changed since the last publish on {previous snapshot_date}. No update instructions to generate.", followed by 6d's private-space report when it has anything to say. Halt.
 
 **On success:** Proceed to Step 4.
 
@@ -611,6 +613,33 @@ Members create their private space in their own My Drive at bootstrap and cannot
 
 No admin prompt — the handshake is the member's authoritative self-report about a folder they own; the registry is a directory listing, not an approval.
 
+**Where each private space is (core 4.3.0).** Items 5–9 run on every publish too, including the empty-diff path. They read metadata only (no file contents) and change nothing.
+
+"On the org drive", for a folder id `F`: on Google Drive, `aifs_stat("id:{F}")` and compare its `drive_id` with org-config `remote_filesystem.connection.drive_id` (a result with no `drive_id` key: couldn't check); on OneDrive, look `F` up in the org's document library, `aifs_stat("id:{drive_id}:{F}")` with the org's `drive_id`: found means on the org drive, `FILE_NOT_FOUND` / `PATH_NOT_FOUND` means not (a bare id would look in the admin's own OneDrive). Any other error, including `ACCESS_DENIED`, means not on the org drive: a folder the admin can't see isn't reported. <!-- check22-allow:owned-content -->
+
+5. **Spaces on the org drive.** For every handshake read in item 1, check its `member_folder_id`; then, for every registry entry that has a `member_folder_id` and **no** handshake, check that one. Those on the org drive go in list A. The member's current space is addressed as `id:{member_folder_id}` on Google Drive and as `id:{drive_id}:{member_folder_id}` on OneDrive. <!-- check22-allow:owned-content -->
+6. **Old spaces left after a move.** For each handshake with a `move` record whose `previous_folder_id` is on the org drive, check the old space:
+   1. Read `space-move-report.json` in the same artifacts folder (`{shared}/members/artifacts/{member_hash}/space-move-report.json`). Missing or unparseable → "couldn't check (no move report)".
+   2. Its `post_switch_catch_up` is `"pending"` → **not ready**, with the reason from the report's `pending_why[]` (one clause per value, joined with "and"): `no_catch_up_yet` -> "{name} hasn't run `@ai:update` since the move"; `not_carried` -> "{name}'s last `@ai:update` couldn't carry some files over to the new space"; `pointer_scan_failed` -> "{name}'s last `@ai:update` couldn't check all of the org's shared lists for links to the old space". An empty or missing `pending_why` (a report from an earlier script) -> "{name}'s move hasn't finished catching up; ask {name} to run `@ai:update`".
+   3. List the old space recursively as yourself: on Google Drive `aifs_list("id:{previous_folder_id}", recursive)`. Listing fails → "couldn't check".
+      On OneDrive the same listing is `aifs_list("id:{drive_id}:{previous_folder_id}", recursive)`. <!-- check22-allow:owned-content -->
+   4. For each file whose `modified` is at or after the handshake's `move.cut_off`, except the old root's `.keep` and `org.json` (the move never carries them): `aifs_stat` it (id, revision). It counts as carried **only if** the report's `carried[]` has an entry with that `old_id` whose `old_revision` equals the current revision (when the revision is null: whose `old_modified` equals the current `modified`). Otherwise it is not carried. (A Google Drive file synced late can carry a `modified` earlier than the cut-off, so it isn't checked here; the member's own catch-ups compare revisions and do carry it.)
+   5. No uncarried file → **ready to archive**. Any → **not ready**, naming the files by their path **from your own listing** (never from the report, which holds no names).
+7. **Earlier migrations.** A handshake with a `previous_folder_id` and **no** `move` record, whose previous folder is on the org drive → "earlier migration, not checked" (no listing, no ready or not-ready judgement, and never reported as a move).
+8. **Links not rewritten.** From each move report's `pointers_not_rewritten[]`: the pointer-file paths, by member, with the reason ("couldn't update" for `refused`, `conflict`, `no_revision` and `record_mismatch`; "not recognised" for `unrecognised`; "couldn't check (the member couldn't list this folder)" for `not_checked`, a `/shared/` folder or file the member chose to go on without).
+9. **Cost:** one stat per handshake and per handshake-less registry entry; for a moved member whose old space is still on the org drive, one report read, one recursive listing and one stat per file modified after the cut-off. Nothing for an old space that has been archived (no longer on the org drive).
+
+**The private-space report** goes in Step 7's confirmation, and after the "Nothing has changed since the last publish" line when the publish halts there. `{name}` is the registry entry's `display_name` and email; `{link}` is the stat's `web_url`. One line per group; leave out a group with no members, and say nothing when every group is empty:
+
+> Private spaces on the org Shared Drive: {name}, {link}; … They're offered a move to their own My Drive on their next `@ai:update`.
+> Old spaces left after a move, ready to archive (checked against what {name}'s move report says was carried over; the move report is a guide, not a guarantee, so look before you delete anything): {name}, {link}; …
+> Old spaces not ready to archive yet: {name}, {link}: {k} files were changed there after the move and aren't shown as carried to {name}'s new space ({list}). Ask {name} to run `@ai:update` if they haven't since the move, or copy these files across yourself, before archiving. (Or, for a pending catch-up: item 6.2's reason, for example "{name} hasn't run `@ai:update` since the move.")
+> Old spaces I couldn't check: {name}, {link} ({no move report, or the listing failed}).
+> Old spaces from an earlier migration (not a move; not checked, look before you archive): {name}, {link}; …
+> Links a member couldn't update after their move, or that are in a format the move didn't recognise (you can fix them, or leave them: they still open the old space): {member}: {pointer-file paths} ({reason}); …
+
+On OneDrive, "Shared Drive" reads "SharePoint document library" and "My Drive" reads "OneDrive". Nothing is deleted or archived automatically.
+
 #### Write semantics
 
 Write the updated `org-config.json` back via `aifs_write({org-config}, ...)`. Idempotent: re-running publish-updates with the same target_version is a no-op for these fields. If the write fails after Step 5's writes succeeded, surface the failure but do NOT roll back the log entry (members can still apply the update; org-config drift is a bookkeeping issue, recoverable on the next publish).
@@ -722,6 +751,8 @@ After Step 5, Step 6, and the propagation check succeed, surface confirmation:
 > - When they run '@ai:update': a guided update process that applies all pending changes
 > {If adapter-bundle-update was included}: "Note: the adapter bundle update will require members to download the new bootstrap zip and restart their session. Consider sending them a heads-up."
 > {If a MAJOR collection update was included}: "Note: the {collection} update is a major version change. Members may need to provide input during the upgrade for reset parameters."
+>
+> {6d's private-space report, when it has anything to say (core 4.3.0)}
 
 ---
 
