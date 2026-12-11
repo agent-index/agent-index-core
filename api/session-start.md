@@ -112,7 +112,9 @@ bash <project_dir>/mcp-servers/filesystem/aifs-exec.sh aifs_read '{"path":"id:{o
 bash <project_dir>/mcp-servers/filesystem/aifs-exec.sh aifs_read '{"path":"/org-config.json"}'
 ```
 
-`{org_config_id}` is local `agent-index.json` → `remote_filesystem.connection.org_config_id`. **On Google Drive, read org-config by id, not by path** (`memberpathreads`, core 4.0.0 live test): a member who isn't a Shared Drive member can't resolve `/org-config.json` reliably, and before gdrive adapter 2.11.3 that lookup could return another org's file. **On OneDrive keep the path** (`aifs_read("/org-config.json")`; a bare `id:` there resolves against the member's own drive and returns `FILE_NOT_FOUND` — finding 63; the only id fallback there is `id:{drive_id}:{org_config_id}`). Rule: runtime-reference.md § "Addressing: Owned Content and Sharing". If the read succeeds and its `remote_filesystem.connection.drive_id` (OneDrive: `site_id`) equals the local `agent-index.json` value, remote connectivity is confirmed; keep the parsed org-config for the later steps. Proceed to Step 3.
+`{org_config_id}` is local `agent-index.json` → `remote_filesystem.connection.org_config_id`. **On Google Drive, read org-config by id, not by path** (`memberpathreads`, core 4.0.0 live test): a member who isn't a Shared Drive member can't resolve `/org-config.json` reliably, and before gdrive adapter 2.11.3 that lookup could return another org's file. **On OneDrive keep the path** (`aifs_read("/org-config.json")`; a bare `id:` there resolves against the member's own drive and returns `FILE_NOT_FOUND` — finding 63; the only id fallback there is `id:{drive_id}:{org_config_id}`). Rule: runtime-reference.md § "Addressing: Owned Content and Sharing". If the read succeeds and its `remote_filesystem.connection.drive_id` (OneDrive: `site_id`) equals the local `agent-index.json` value, remote connectivity is confirmed; keep the parsed org-config for the later steps. Proceed to Step 2.5.
+
+**Google Drive with no `org_config_id`** (core 4.3.0; the field is missing or empty in local `agent-index.json`): read `aifs_read("/org-config.json")` by plain path instead (the executor finds it through its org map, or by name on the org's drive), with the same `drive_id` identity check, and queue an advisory notice for Step 8: "Your install is missing one setting (`org_config_id`) that helps it find your org's files quickly, so some tasks may be slow or fail. Say `@ai:update` and I'll add it." A read that succeeds and passes the check confirms connectivity, as for the id read: proceed to Step 2.5. A read that fails or belongs to another drive is the connectivity warning below, as for the id read.
 
 **If `authenticated: true` but the org-config read fails (or belongs to another drive):** Proceed to Step 3 with a connectivity warning queued for Step 8. The member can still use locally installed capabilities.
 
@@ -127,13 +129,24 @@ Then continue to Step 3. Steps 5 and 7 run as usual; a remote call there that fa
 
 Any other reason (`expired`, `revoked`, `no_credential`, `refresh_failed`, or none):
 
-**If `authenticated: false`:** Do not halt — the member index was already loaded in Step 1. Automatically invoke the member-bootstrap re-authentication flow (do not ask the member to invoke it manually). Surface a message by `reason`: when it is `expired`, "{account} rejected your saved sign-in (it was revoked or has expired), so you need to sign in again on this computer. I'll start that now. Never copy sign-in files from another computer." (`{account}` = Google or Microsoft); for any other reason, "Your remote filesystem credentials have expired. Let me help you reconnect." Then run the member-bootstrap re-authentication steps inline. If re-authentication succeeds, remote connectivity is restored for the remainder of the session — proceed to Step 3 normally. If re-authentication fails (member cancels, OAuth errors, or the flow cannot complete), proceed to Step 3 with a notice queued for Step 8:
+**If `authenticated: false`:** Do not halt — the member index was already loaded in Step 1. Automatically invoke the member-bootstrap re-authentication flow (do not ask the member to invoke it manually). Surface a message by `reason`: when it is `expired`, "{account} rejected your saved sign-in (it was revoked or has expired), so you need to sign in again on this computer. I'll start that now. Never copy sign-in files from another computer." (`{account}` = Google or Microsoft); for any other reason, "Your remote filesystem credentials have expired. Let me help you reconnect." Then run the member-bootstrap re-authentication steps inline. If re-authentication succeeds, remote connectivity is restored for the remainder of the session — run the org-config read under "If `authenticated: true`" above and continue as there (Step 2.5 on success, then Step 3). If re-authentication fails (member cancels, OAuth errors, or the flow cannot complete), proceed to Step 3 with a notice queued for Step 8:
 
 > "I wasn't able to restore your remote filesystem connection. You can still use your installed skills and tasks this session, but you won't be able to install new capabilities or check for updates until you re-authenticate. Say '@ai:member-bootstrap' to try again."
 
 **If `aifs_auth_status` itself errors (exec fails or times out):** Proceed to Step 3 with a connectivity failure notice queued for Step 8:
 
 > "The remote filesystem connector isn't responding. You can still use your installed skills and tasks this session. If this persists, say '@ai:member-bootstrap' to troubleshoot."
+
+### Step 2.5: Check the Private-Space Record (core 4.3.0)
+
+Only when Step 2 confirmed connectivity (the org-config read succeeded and passed the drive check); every other Step 2 branch skips this step and goes to Step 3. One remote read; never writes. Read the member's handshake `/shared/members/artifacts/{member_hash}/member-folder.json` (plain path) into memory.
+
+- Not found, or unreadable → nothing.
+- Its `member_folder_id` equals local `member-index.json` `member_folder_id` → nothing.
+- It differs **and** has a `move` record → queue a hard-failure notice for Step 8 (shown before anything else): "Your private space was moved to your My Drive from another computer. Say `@ai:update` now, before creating anything, so this computer uses the new space." (OneDrive: "your OneDrive".)
+- It differs with no `move` record → the same priority: "This computer has an out-of-date record of your private space. Say `@ai:update` now, before creating anything, so it uses the current one."
+
+Proceed to Step 3.
 
 ---
 
@@ -277,7 +290,7 @@ If the member has no org_role, or if org_roles is empty in org-config: skip this
 
 Collect all queued notices from Steps 1.5–7. Surface them to the member in this priority order:
 
-1. **Hard failures** (anything that blocks a capability — missing always-on skill, connectivity failure)
+1. **Hard failures** (anything that blocks a capability — missing always-on skill, connectivity failure). The Step 2.5 private-space notice comes first of all.
 2. **Deprecation warnings** (always shown, regardless of verbosity)
 3. **Advisory notices** (remote connectivity warning, preference file issues)
 4. **Update-available notices** (pending org updates and, for admins, a newer adapter bundle — from Step 5)
@@ -324,6 +337,8 @@ Available tools: `aifs_read`, `aifs_write`, `aifs_list`, `aifs_exists`, `aifs_st
 The exec approach uses a persistent path cache on disk (path-cache.json in the credential store) to avoid redundant Google Drive API calls between invocations. The first call to a new path may be slower while the cache warms up; subsequent calls benefit from cached path→ID resolution.
 
 If the shell wrapper is missing, the exec bundle was not included in the bootstrap zip. See Step 2 for the specific notices.
+
+**The private-space record (core 4.3.0).** Step 2.5 reads the member's handshake, `/shared/members/artifacts/{member_hash}/member-folder.json`, by plain path, once per session and only after Step 2 confirmed connectivity. New org reads in this task use plain paths.
 
 **Collection access removed (finding 20).** org-config `installed_collections[].member_read_grant: "granted"` is a cached claim (runtime-reference.md § "Remote access failures (detail)"); access removed in the Drive or SharePoint UI leaves it stale. If a member's read of a collection (`/{collection}/...` or `id:{folder_id}/...`) returns `ACCESS_DENIED` while org-config reads fine, believe the failure, not the flag: don't retry in a loop, and queue one notice for Step 8 per collection: *"Your access to {collection} was removed outside agent-index, so its skills and tasks won't load. Your admin's next publish (`@ai:publish-updates`), or `@ai:install-collection {collection}` → Apply access only, restores it."* Continue with the rest of session start. (A `FILE_NOT_FOUND` / `PATH_NOT_FOUND` is not this case — that's an addressing form to retry the other way first.)
 
