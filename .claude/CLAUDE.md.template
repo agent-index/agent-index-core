@@ -147,7 +147,7 @@ If a request matches `@ai:{name}` and is not in the tables above, resolve it as 
 
 Address org files by plain path on every backend: `/org-config.json`, `/members-registry.json`, `/shared/...`, `/{collection}/...`. The executor finds them from org-config, whether or not you are a member of the org's Shared Drive. Content another member shared from their own drive is reached by the `id:` address the org's catalog gives you; owned content and sharing: `runtime-reference.md` § "Addressing: Owned Content and Sharing".
 
-**On an older adapter (for one release).** If `mcp-servers/filesystem/adapter.json` says gdrive older than 2.12.0 and a plain-path read of an org location returns `FILE_NOT_FOUND` / `PATH_NOT_FOUND`, re-read it by id: `/org-config.json` as `id:{org_config_id}` (local `agent-index.json`), `/members-registry.json` as `id:{resource_ids.members_registry}`, `/shared/...` as `id:{resource_ids.shared_root}/...`, `/{collection}/...` as `id:{folder_id}/...` (org-config). Tell the member once that their adapter needs updating (`@ai:update`, or their admin deploying it).
+**On an older adapter (until core 4.4.0).** If `mcp-servers/filesystem/adapter.json` says gdrive older than 2.12.0 and a plain-path read of an org location returns `FILE_NOT_FOUND` / `PATH_NOT_FOUND`, re-read it by id: `/org-config.json` as `id:{org_config_id}` (local `agent-index.json`), `/members-registry.json` as `id:{resource_ids.members_registry}`, `/shared/...` as `id:{resource_ids.shared_root}/...`, `/{collection}/...` as `id:{folder_id}/...` (org-config). Tell the member once that their adapter needs updating (`@ai:update`, or their admin deploying it).
 
 ## Reads go through aifs only
 

@@ -336,7 +336,7 @@ Use native file tools (Read/Write).
 
 **Remote shared data** (org config, shared projects):
 ```markdown
-Read `project.md` from `/shared/projects/{project_slug}/` using `aifs_read`. (For member-owned content addressed by Drive ID, the same rule applies with `id:{folder_id}/...` paths.)
+Read `project.md` from `/shared/projects/{project_slug}/` using `aifs_read`. (For member-owned content, read it by the `id:` address its pointer gives: on OneDrive the qualified `id:{item_drive_id}:{folder_id}/...` when the pointer has a non-null `item_drive_id`, else the bare `id:{folder_id}/...` (an older pointer, or the caller's own drive); on Google Drive always the bare `id:{folder_id}/...` (ids are global there and the adapter has no qualified form).)
 ```
 
 **Mixed** (strategy collection — starts local, promoted to shared):
@@ -383,18 +383,25 @@ Symmetric inverse of a share, used when removing a member from a project, an ide
 
 ### The `if_revision` pattern for shared state files
 
-Files that are written by multiple members concurrently (`activity-log.jsonl`, `action-items.json`, `members-registry.json`, etc.) should use revision-aware writes to avoid lost updates:
+Files that several members write (`activity-log.jsonl`, `action-items.json`, `members-registry.json`, …) use revision-aware writes so no update is lost. Take the revision **before** you read, so the content you change is at least as new as the revision you guard with:
 
 ```markdown
 ### Step N: Append an event to the activity log (revision-aware)
 
-1. Read with revision: `{ content, revision } = aifs_read(path) + aifs_stat(path).revision`
-2. Append the new entry to `content` in memory.
-3. Write back: `aifs_write(path, new_content, if_revision=revision)`
-4. On `REVISION_CONFLICT`: re-read, re-apply the append, retry. Cap at 5 retries.
+1. `revision = aifs_stat(path).revision`. If the stat returns `FILE_NOT_FOUND` / `PATH_NOT_FOUND`, the file doesn't exist yet: create it with your content (no `if_revision`), read it back and check your change is there, and stop. If the file exists but has no usable revision, stop: an unguarded write could overwrite someone else's.
+2. `content = aifs_read(path)`.
+3. Apply the change to `content` in memory.
+4. `aifs_write(path, new_content, if_revision=revision)`.
+5. On `REVISION_CONFLICT`: start again at 1 (stat, read, re-apply). Cap at 5 attempts, then tell the member the write didn't land. If the conflict says `our_write_current` is `true`, don't re-apply: your change is already there; if it is `null`, re-read and re-apply only if your change is missing; if `restored` is `"uncertain"`, don't just retry: show the member the conflict message (it names the versions to merge) and merge from those versions (runtime-reference § "Remote access failures (detail)").
 ```
 
-If you don't pass `if_revision`, you get the legacy unconditional-write behavior — that's fine for files only one writer touches, but risky for shared logs.
+Reading first and taking the revision afterwards is the mistake to avoid: a write that lands between your read and your stat is then overwritten without a conflict.
+
+**Worked example:** projects' `apps/activity-log-append/append.mjs` (and `internal/activity-log-append.md`), which also creates a missing log the same way, checks the write afterwards and reports `recorded` / `not_recorded`.
+
+**Google Drive.** Google Drive has no single-call conditional upload: the adapter checks the revision just before writing and again afterwards, and if another write landed in between it puts that version back and reports `REVISION_CONFLICT` (gdrive 2.13.0+). For a second or two in between, readers can see the conflicting version, and if the process stops in that moment the conflict isn't reported (the other version stays in the file's version history). Treat a conflict as normal and retry, except when the conflict says your change is already in the file (`our_write_current: true`): then re-read and don't apply it again; with `our_write_current: null`, read first and re-apply only if your change is missing; if `restored` is `"uncertain"`, don't just retry: show the member the conflict message (it names the versions to merge) and merge from those versions (runtime-reference § "Remote access failures (detail)"). OneDrive's guarded write is a single conditional request (for files over 4 MB, a check just before the upload completes).
+
+If you don't pass `if_revision` you get an unconditional write: fine for a file only one writer touches, risky for shared logs.
 
 ### Tasks that produce shared artifacts must have a deliberate ACL story
 

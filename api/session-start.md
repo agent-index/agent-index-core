@@ -17,7 +17,7 @@ reads_from: null
 writes_to: null
 ---
 
-<!-- ci025-addressing-exception: this update-path task keeps its id-anchor reads for one release after the plain-path cleanup, so a member on an older adapter can always run the update that brings the new one (CI-025 technical design §8.3). Remove in the following release. -->
+<!-- ci025-addressing-exception: this update-path task keeps its id-anchor reads until core 4.4.0, so a member on an older adapter can always run the update that brings the new one (CI-025 technical design §8.3; kept in core 4.3.0, Q4). Remove in core 4.4.0, together with CLAUDE.md's "On an older adapter" paragraph. -->
 
 ## About This Task
 
