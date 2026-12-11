@@ -9,6 +9,10 @@
 # rest fall back to the normal rule (infra: highest v* tag; collections: tag v<version> when the
 # entry has a "version", fail loud if that tag is missing -- else default-branch head).
 # Every run records its decisions in <install_root>/.agent-index/clone-resolution.json.
+# Holds (core 4.3.0, CI-037): an infra entry may carry "pin" (a release version): channel branch, else
+# tag v<pin> (must exist), else the normal rule. Without Node (or with AGENT_INDEX_CLONE_NO_NODE=1, tests
+# only) the built-in resolver below applies the same precedence, channels and holds included.
+# CLONE_FEATURES: catalog pin nonode-channel record-mode
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File clone-repos.ps1 -Manifest <path-to-manifest.json>
 #
@@ -20,8 +24,9 @@
 #   "host_arch": "amd64" | "arm64",
 #   "install_root": "C:/Users/.../agent-index",
 #   "backend": "gdrive" | "onedrive",
-#   "repos": [ { "name": "agent-index-core", "git_url": "https://github.com/.../x.git", "version": "3.32.0" } ]
+#   "repos": [ { "name": "agent-index-core", "git_url": "https://github.com/.../x.git", "version": "3.32.0", "pin": "4.2.0" } ]
 # }
+# "pin" is optional and valid in infra mode only.
 param(
   [Parameter(Mandatory=$true)][string]$Manifest
 )
@@ -45,39 +50,58 @@ if (-not $installRoot) { Fail-Hard "install_root is required" }
 if ($mode -eq "infra" -and -not $backend) { Fail-Hard "backend is required in infra mode" }
 if (-not (Test-Path $installRoot)) { Fail-Hard "install_root does not exist: $installRoot" }
 
-if (Get-Command node -ErrorAction SilentlyContinue) {
+if (($env:AGENT_INDEX_CLONE_NO_NODE -ne "1") -and (Get-Command node -ErrorAction SilentlyContinue)) {
   $planText = & node (Join-Path $PSScriptRoot "resolve-refs.js") $Manifest
   if ($LASTEXITCODE -ne 0) { Fail-Hard "ref resolution failed: $planText" }
   try { $plan = ($planText -join "`n") | ConvertFrom-Json } catch { Fail-Hard "could not parse resolve-refs output" }
 } else {
-  # No Node on this host. Released code still works (built-in tag resolution, numeric sort);
-  # distribution channels need resolve-refs.js and therefore Node.
-  if ($channel) { Fail-Hard ("distribution channel '" + $channel + "' needs Node.js on this host (install Node, or clear the channel)") }
-  Write-Host "note: Node.js not found on this host -- using built-in release-tag resolution (fine for released code)"
+  # No Node on this host (or AGENT_INDEX_CLONE_NO_NODE=1, tests only): the built-in resolver, with the
+  # same precedence as resolve-refs.js (channel branch, pin, highest release tag, default-branch head).
+  # Known difference: pre-release tags (v1.2.0-rc1) are not considered here; resolve-refs.js ranks them.
+  # Case-sensitive matching (-cmatch, -creplace) as in resolve-refs.js.
+  if ($channel -and -not ($channel -cmatch '^[a-z0-9][a-z0-9-]{0,39}\z')) {
+    $chj = ($channel -replace '\\','\\') -replace '"','\"'
+    Fail-Hard ('ref resolution failed: {"ok":false,"errors":[{"error":"invalid channel name \"' + $chj + '\" -- use lowercase letters, digits and hyphens (max 40), e.g. dev-1"}]}')
+  }
   $planRepos = @(); $planErrors = @()
   foreach ($repo in $m.repos) {
     $n = "$($repo.name)"; $u = "$($repo.git_url)"
     if (-not $n -or -not $u) { $planErrors += [pscustomobject]@{ name = $n; error = "manifest entry missing name/git_url" }; continue }
+    $pinRaw = "$($repo.pin)"
+    $pin = if ($pinRaw) { $pinRaw -creplace '^v','' } else { "" }
+    if ($pin -and $mode -ne "infra") { $planErrors += [pscustomobject]@{ name = $n; error = ("pin is only valid in infra mode (this manifest is " + $mode + ")") }; continue }
+    if ($pin -and -not ($pin -cmatch '^\d+(\.\d+)*(-[0-9A-Za-z.-]+)?\z')) { $planErrors += [pscustomobject]@{ name = $n; error = ('invalid pin "' + $pinRaw + '" -- use a release version such as 4.2.0') }; continue }
     $raw = & git ls-remote --symref $u HEAD "refs/heads/*" "refs/tags/*" 2>$null
     if ($LASTEXITCODE -ne 0) { $planErrors += [pscustomobject]@{ name = $n; error = "git ls-remote failed" }; continue }
-    $dflt = $null; $heads = @{}; $tags = @{}
+    # Ordinal (case-sensitive) tables: @{} ignores case, resolve-refs.js does not (works on PowerShell 5.1).
+    $dflt = $null; $heads = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal); $tags = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
     foreach ($line in $raw) {
       if ($line -match '^ref: refs/heads/(\S+)\s+HEAD$') { $dflt = $Matches[1]; continue }
       if ($line -match '^([0-9a-f]+)\s+refs/heads/(.+)$') { $heads[$Matches[2]] = $Matches[1]; continue }
       if ($line -match '^([0-9a-f]+)\s+refs/tags/(.+?)(\^\{\})?$') { if ($Matches[3]) { $tags[$Matches[2]] = $Matches[1] } elseif (-not $tags.ContainsKey($Matches[2])) { $tags[$Matches[2]] = $Matches[1] } }
     }
-    $rel = @($tags.Keys | Where-Object { $_ -match '^v\d+(\.\d+)*$' } | Sort-Object { [version](($_ -replace '^v','') + $(if (($_ -split '\.').Count -lt 2) { '.0' } else { '' })) })
-    if (($mode -eq "infra" -or $mode -eq "catalog") -and $rel.Count -gt 0) {
-      $t = $rel[-1]; $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="tag"; ref=$t; commit=$tags[$t]; want_version="$($repo.version)" }; continue
+    $wv = "$($repo.version)"
+    if ($channel -and $heads.ContainsKey("channel/" + $channel)) {
+      $b = "channel/" + $channel; $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="channel"; ref=$b; commit=$heads[$b]; want_version=$wv; pin=$pin }; continue
     }
-    if ($mode -eq "collections" -and "$($repo.version)") {
+    if ($mode -eq "infra" -and $pin) {
+      # a hold: this release or nothing (CI-037)
+      $t = "v" + $pin
+      if ($tags.ContainsKey($t)) { $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="tag"; ref=$t; commit=$tags[$t]; want_version=$wv; pin=$pin }; continue }
+      $planErrors += [pscustomobject]@{ name = $n; error = ("release tag " + $t + " not found on the remote (held at " + $pin + "); not taking another release") }; continue
+    }
+    $rel = @($tags.Keys | Where-Object { $_ -cmatch '^v\d+(\.\d+)*$' } | Sort-Object { [version](($_ -replace '^v','') + $(if (($_ -split '\.').Count -lt 2) { '.0' } else { '' })) })
+    if (($mode -eq "infra" -or $mode -eq "catalog") -and $rel.Count -gt 0) {
+      $t = $rel[-1]; $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="tag"; ref=$t; commit=$tags[$t]; want_version=$wv; pin=$pin }; continue
+    }
+    if ($mode -eq "collections" -and $wv) {
       # bug 20260926-8d20ea22-133903-0ddf: pin to the manifest release, no default-branch fallback (tagnofallback)
-      $t = "v" + ("$($repo.version)" -replace '^v','')
-      if ($tags.ContainsKey($t)) { $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="tag"; ref=$t; commit=$tags[$t]; want_version="$($repo.version)" }; continue }
+      $t = "v" + ($wv -replace '^v','')
+      if ($tags.ContainsKey($t)) { $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="tag"; ref=$t; commit=$tags[$t]; want_version=$wv; pin=$pin }; continue }
       if ($rel.Count -eq 0) {
         # zero release tags: branch-HEAD distribution, phantom-checked below against want_version
         if (-not $dflt) { if ($heads.ContainsKey("main")) { $dflt = "main" } elseif ($heads.ContainsKey("master")) { $dflt = "master" } }
-        if ($dflt) { $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="branch_head"; ref=$dflt; commit=$heads[$dflt]; want_version="$($repo.version)" }; continue }
+        if ($dflt) { $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="branch_head"; ref=$dflt; commit=$heads[$dflt]; want_version=$wv; pin=$pin }; continue }
         $planErrors += [pscustomobject]@{ name = $n; error = "remote has no default branch and no usable tag" }; continue
       }
       $planErrors += [pscustomobject]@{ name = $n; error = ("release tag " + $t + " not found on the remote (manifest version " + $repo.version + "); refusing to fall back to the default branch (tagnofallback)") }
@@ -85,9 +109,10 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     }
     if (-not $dflt) { if ($heads.ContainsKey("main")) { $dflt = "main" } elseif ($heads.ContainsKey("master")) { $dflt = "master" } }
     if (-not $dflt) { $planErrors += [pscustomobject]@{ name = $n; error = "remote has no default branch and no usable tag" }; continue }
-    $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="branch_head"; ref=$dflt; commit=$heads[$dflt]; want_version="$($repo.version)" }
+    $planRepos += [pscustomobject]@{ name=$n; git_url=$u; mode=$mode; ref_type="branch_head"; ref=$dflt; commit=$heads[$dflt]; want_version=$wv; pin=$pin }
   }
-  $plan = [pscustomobject]@{ ok = $true; channel = $null; mode = $mode; repos = $planRepos; errors = $planErrors }
+  $plan = [pscustomobject]@{ ok = $true; channel = $(if ($channel) { $channel } else { $null }); mode = $mode; repos = $planRepos; errors = $planErrors }
+  Write-Host "note: Node.js not found on this host -- using the built-in resolver (release tags, channels and holds; pre-release tags are not considered)"
 }
 if ($channel) { Write-Host ("distribution channel: " + $channel + " (repos with a channel/" + $channel + " branch come from it; the rest from the normal rule)") }
 
@@ -158,7 +183,7 @@ foreach ($e in @($plan.errors)) { if ($e) { $results += @{ name = "$($e.name)"; 
 
 foreach ($r in @($plan.repos)) {
   if (-not $r) { continue }
-  $name = "$($r.name)"; $url = "$($r.git_url)"; $type = "$($r.ref_type)"; $ref = "$($r.ref)"; $want = "$($r.want_version)"
+  $name = "$($r.name)"; $url = "$($r.git_url)"; $type = "$($r.ref_type)"; $ref = "$($r.ref)"; $want = "$($r.want_version)"; $rpin = "$($r.pin)"
   $dir = Join-Path $installRoot $name
   try {
     $coErr = if ($type -eq "tag") { Checkout-Tag $dir $url $ref } else { Checkout-Branch $dir $url $ref }
@@ -173,12 +198,13 @@ foreach ($r in @($plan.repos)) {
     }
     $label = switch ($type) {
       "channel" { "(channel)" }
-      "tag"     { if ($mode -eq "collections") { "(collection, release tag from manifest version)" } else { "(release tag)" } }
+      "tag"     { if ($mode -eq "collections") { "(collection, release tag from manifest version)" } elseif ($rpin) { "(release tag, held at " + $rpin + ")" } else { "(release tag)" } }
       default   { if ($mode -eq "catalog") { "(catalog, default-branch head -- the catalog has no release tag)" } elseif ($mode -eq "collections" -and -not $want) { "(collection, default-branch head -- no version in manifest)" } else { "(branch-HEAD distribution, no release tags)" } }
     }
     $short = if ($sha.Length -ge 7) { $sha.Substring(0,7) } else { $sha }
     $results += @{ name=$name; ok=$true; detail="$ref@$short $label" }
-    $records[$name] = [ordered]@{ ref_type = $type; ref = $ref; commit = $sha; version = $ver; channel = $(if ($channel) { $channel } else { $null }) }
+    # mode and pin say how the repo was resolved (core 4.3.0); readers ignore fields they do not know
+    $records[$name] = [ordered]@{ ref_type = $type; ref = $ref; commit = $sha; version = $ver; channel = $(if ($channel) { $channel } else { $null }); mode = $mode; pin = $(if ($rpin) { $rpin } else { $null }) }
   } catch {
     $results += @{ name=$name; ok=$false; detail="exception: $($_.Exception.Message)" }
   }
