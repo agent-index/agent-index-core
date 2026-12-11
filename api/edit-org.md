@@ -75,8 +75,9 @@ If the member invoked generally: present the management options:
 > 5. Publish updates for members
 > 6. Manage marketplace subscriptions
 > 7. Set the distribution channel (run unreleased code for testing, or go back to released code)
+> 8. Refresh clones (core, marketplace, adapter, listings and catalogs)
 
-Route: 1 → Step 3 · 2 → Step 4 · 3 → Step 5 · 4 → Step 6 · 5 → Step 7 · 6 → Step 5.9 · 7 → Step 5.7. Natural language such as "put this org on dev-1" or "switch back to released code" also routes to Step 5.7.
+Route: 1 → Step 3 · 2 → Step 4 · 3 → Step 5 · 4 → Step 6 · 5 → Step 7 · 6 → Step 5.9 · 7 → Step 5.7 · 8 → Step 5.6. Natural language such as "put this org on dev-1" or "switch back to released code" also routes to Step 5.7; "refresh the clones" or "get the new adapter" routes to Step 5.6.
 
 ---
 
@@ -154,6 +155,8 @@ Read the local `mcp-servers/filesystem/adapter.json`. Note the current `version`
 
 **2. Obtain the adapter bundle:**
 
+If the adapter clone isn't at the release you want, run Step 5.6 first (it asks whether to hold core and the marketplace).
+
 **For a self-distributing org (M1/M3, C.1.3.4), prefer the admin's local adapter clone over a `zip_url` download.** The `infra-clone` script already cloned the adapter repo at its resolved ref (the release tag ("pinned tag" in older text), or on a channel org the `channel/<name>` head; see `.agent-index/clone-resolution.json`, written into `<ref>` below); that clone is the canonical source and avoids a stale `zip_url`/directory fetch (same source-of-truth rule as `publish-updates`). Take `dist/aifs-exec.bundle.js`, `dist/aifs-exec.sh`, and `adapter.json` from the clone at the target tag. Only fall back to the `filesystem-adapter-directory.json` → `zip_url` download if no local adapter clone is present (a non-self-distributing org). Whichever source: do NOT `WebSearch` for the adapter version. **Never on a channel org** (org-config `distribution_channel` set): a ZIP is the default branch and would silently revert the org; refresh the clone with the channel instead (core 3.32.0).
 
 Verify bundle integrity: compute SHA-256 of `aifs-exec.bundle.js` and compare against `exec_bundle_checksum` in the downloaded `adapter.json`. If mismatch, report the error and halt.
@@ -205,6 +208,36 @@ After the subroutine completes, surface the member distribution instructions:
 
 ---
 
+### Step 5.6: Refresh Clones (core 4.3.0, CI-037)
+
+Refreshes the admin's local clones of core, the marketplace, the adapter, the resource listings and subscribed catalogs, and can **hold** core and the marketplace at the versions the org runs while the rest move. This is how "deploy the new adapter first" works without pulling a newly tagged core into the next publish. Manifests and holds follow the clone-manifest emitter (`templates/clone-script-generator.md`, § "Holds"). **Never author a clone script and never run git from the sandbox**: the admin runs the committed `lib/clone/clone-repos` script natively.
+
+1. **Read state:** org-config `distribution_channel`; the `agent-index-core` and `agent-index-marketplace` entries of `installed_collections[]` (`version`, `source_ref`, `source_tag`); `marketplaces[]` (subscribed `clone` catalogs); and the local `.agent-index/clone-resolution.json` (absent is fine).
+2. **Check the local tooling supports holds.** Read `<install_root>/agent-index-core/lib/clone/resolve-refs.js` and the driver for this host (`clone-repos.ps1` on Windows, `clone-repos.sh` otherwise); both must contain `CLONE_FEATURES` with `pin`. If either doesn't, don't offer a hold. Say "Your local core clone's clone tool predates holds, so this refresh takes the latest core and marketplace. To keep them, don't refresh now." and ask whether to continue. No → stop; yes → item 5 with no pins.
+3. **Decide what can be held.** Core and the marketplace only. A repo can be held only when its org-config entry is on a release, decided in this order:
+   - `source_ref` starts with `channel/` → not a release, whatever `source_tag` says;
+   - `source_tag` present and equal to `source_ref` → a release;
+   - `source_ref` matches `^v\d` → a release;
+   - any other `source_ref` → not a release;
+   - neither `source_ref` nor `source_tag` (an older entry: publish 6a writes them only on a `marketplace-update`) → its `version` is taken as the release `v{version}` (item 6 catches a missing tag).
+
+   On a channel org, a repo can be held only when it has no `channel/<name>` branch, read as: its entry in the last `clone-resolution.json` doesn't have `ref_type: "channel"` (the channel branch wins over a hold anyway).
+   **The held release must carry the new clone tooling.** Holding `agent-index-core` checks out that release's `lib/clone/`, which must export `CLONE_FEATURES` with `catalog` and `pin`, or the catalog refresh that follows fails. Core releases below 4.3.0 don't, so a core `version` below 4.3.0 can't be held: "I can't hold agent-index-core at {version}: that release's clone tools are too old for this refresh." (Production always passes: this step exists only from 4.3.0, and the pin equals the org's version.)
+   For each repo that can't be held and has a `source_ref`, say: "{name} is on {source_ref}, not a release, so it can't be held; it follows the normal rule."
+4. **Ask** (when at least one of core and the marketplace can be held): "Keep core and marketplace at your installed versions ({x}, {y}) for this refresh? (yes / take the latest)". When only one can be held: "Keep {name} at your installed version ({x}) for this refresh? (yes / take the latest)". **yes** → `pin` = the org-config `version` of each holdable repo; **take the latest** → no pins. Any pin recorded by an earlier run is not carried into this refresh: this step decides afresh.
+5. **Emit**, one manifest file per mode, all with the org's `channel`:
+   - the infra manifest (`.agent-index/clone-manifest-infra.json`): core, the adapter for this backend, the marketplace and `agent-index-resource-listings`, with the pins from item 4;
+   - a catalog manifest (`clone-manifest-catalog.json`) for subscribed `clone` catalogs other than `agent-index-resource-listings` (which stays infra), when there are any;
+   - on request, and always on a channel org, a collections manifest (`clone-manifest-collections.json`) for installed collections (status `installed` or `downloaded`, with a `repo_url`), each entry per the emitter's collections rule.
+
+   Surface the invocations in that order (infra first: it may refresh core's own `lib/clone/`) and wait until the admin says they ran.
+6. **Verify.** Read `clone-resolution.json`. For each held repo, its `ref` must be `v<pin>`, or its `ref_type` must be `channel` (a channel branch wins over a pin by design). If neither: "{name} moved to {ref} although it was meant to be held at {pin}. Nothing has been published. Re-clone core at your org's release first ({instruction}), then refresh again." and stop. `{instruction}` is, for this host: `git -C "<install_root>/agent-index-core" fetch --depth=1 origin "+refs/tags/v{version}:refs/tags/v{version}"` then `git -C "<install_root>/agent-index-core" checkout -f v{version}` ({version} = the org-config `version` of agent-index-core). A FAILED line for a held repo (its release tag is missing) stops the same way, naming the tag.
+   Then **rewrite the on-disk infra manifest without `pin`** (torn-write discipline: write, read back, confirm). The hold lives only in `clone-resolution.json`, where the emitter's guarded carry-forward reads it, so re-running the old manifest file later can never apply a stale pin.
+   Report one line per repo: name, ref, short commit, and "held" where held.
+7. **Next step:** when the adapter clone's bundle checksum (git-blob bytes of `dist/aifs-exec.bundle.js`) differs from the deployed `mcp-servers/filesystem/adapter.json` `exec_bundle_checksum`: "Deploy the new adapter now? (`Update adapter bundle`)" (yes → Step 5); otherwise "Publish when you're ready."
+
+---
+
 ### Step 5.7: Distribution Channel (added in edit-org 3.5.0 / core 3.32.0)
 
 See `admin-distribution.md` § "Distribution channels (core 3.32.0)". Show the current value and, if `.agent-index/clone-resolution.json` exists, each repo's resolved ref and short commit.
@@ -218,7 +251,7 @@ See `admin-distribution.md` § "Distribution channels (core 3.32.0)". Show the c
    When clearing: the org returns to the latest release tags at the next refresh and publish.
 3. **On explicit confirmation,** write org-config `distribution_channel` (safe org-config rewrite rule, revision-aware) and the local `agent-index.json` mirror.
 4. **Offer to apply it now, in this order:**
-   1. **Refresh clones:** emit the infra manifest, a catalog manifest for every subscribed `clone` catalog that isn't already in the infra set, and a collections manifest for every installed collection repo, all with the new `channel`, via the clone-manifest emitter. Surface the committed `clone-repos` invocation and wait for the admin to run it.
+   1. **Refresh clones:** emit the infra manifest, a catalog manifest for every subscribed `clone` catalog that isn't already in the infra set, and a collections manifest for every installed collection repo, all with the new `channel`, through Step 5.6's emitter (one file per mode) **with no hold question and every pin dropped**: a channel switch moves everything by design, and clearing the channel returns to the latest releases. Surface the committed `clone-repos` invocations and wait for the admin to run them.
    2. **Collections:** run `@ai:upgrade-collection {name}` for each installed collection whose refreshed clone commit differs from its `source_commit`. upgrade-collection compares commits here, so a move back to a lower released version works.
    3. **Adapter:** run Step 5 (adapter update) if the adapter clone's bundle checksum differs from the deployed one.
    4. **Publish:** run `@ai:publish-updates`.
@@ -247,7 +280,7 @@ Actions:
 1. **Subscribe to a catalog.**
    - Ask for the source. v1 accepts **`clone`** only for new subscriptions: the catalog repo's git URL. (`url` exists solely for the synthesised legacy entry; `backend` is reserved — refuse with "Backend-hosted catalogs aren't supported yet.")
    - If the repo is not already cloned under the install root, put it in a **catalog clone manifest** (`mode: catalog`, with the org's `channel`) and surface the committed `lib/clone/clone-repos` invocation per the `clone-manifest-emitter` subroutine (`templates/clone-script-generator.md`). Catalog mode takes the channel branch, else the highest release tag, else the default-branch head. It never refuses a catalog for having no release tag, because a catalog carries no version (CI-030, bug `20261018-8d20ea22-163327-7f2e`). **Never author a clone script and never run git from the sandbox** — the admin runs the committed script natively. Halt until the admin confirms it ran; then confirm the clone exists and its `origin` matches the git URL.
-   - **Say up front when the catalog has no release tag.** Read the repo's entry in `.agent-index/clone-resolution.json`. If its `ref_type` is `branch_head`, tell the admin before they confirm: "{display name} has no release tag, so you'd be subscribing to its `{ref}` branch as it stands now ({short commit}). Later refreshes follow that branch, so whatever its maintainer pushes there becomes what your org reads." If it is `channel`, name the channel branch the same way.
+   - **Say up front when the catalog has no release tag.** Read the repo's entry in `.agent-index/clone-resolution.json` and, before the subscription is confirmed, tell the admin: if its `ref_type` is `branch_head`, "This catalog has no release tag, so I'll follow its {ref} head (unpinned, now at {short commit}). That's fine for a private catalog; tag a release to pin it."; if it is `channel`, "This catalog comes from its channel/{name} branch (now at {short commit}), as your org runs channel {name}."
    - Read the clone's `marketplace-directory.json`. **Refuse** if it lacks `marketplace_id`, if that id is already subscribed, if any of its collection names is already offered by another subscribed catalog (unique names — core 3.31.0), if any of its names falls in a prefix another subscribed catalog reserves, if any *other* subscribed catalog offers a name in the prefix this catalog reserves, or if its reservation overlaps an existing one. Name the offending entries. A catalog may declare `namespace: null` (reserve nothing), and its own entries may use any names — namespaces only reserve, they do not restrict (3.31.0).
    - Show the admin what they are subscribing to — id, display name, namespace, entry count and names — and confirm.
    - Write the subscription (`source.ref` **relative to the install root**, never absolute — `appspathsandboxleak`; `trust_anchor.git_url`; `enabled: true`; `skip_if_unavailable: false`; `subscribed_date`/`subscribed_by`) via the **safe org-config rewrite rule** (see `create-org` Step 10: unique `mktemp` staging, identity assert, content assert that the new id is present, no glob/mtime re-select). Read back.
