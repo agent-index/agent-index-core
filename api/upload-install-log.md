@@ -74,7 +74,7 @@ For each log file being uploaded, construct the JSON envelope:
 }
 ```
 
-**Computing org_hash:** Read `/org-config.json` from the remote filesystem, by plain path on every backend (CLAUDE.md § "Addressing"), or from `.agent-index/install-state.json` if the remote is not accessible. Compute SHA256 of the lowercase org name, prefix with `sha256:`, and truncate to 16 hex characters (same convention as member identity resolution).
+**Computing org_hash:** First read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, skip the remote read and take the org name from `.agent-index/install-state.json`, as when the remote is not accessible: an older adapter can't resolve the plain path for every member. Never stop for this; the upload goes ahead. Otherwise read `/org-config.json` from the remote filesystem, by plain path on every backend (CLAUDE.md § "Addressing"), or from `.agent-index/install-state.json` if the remote is not accessible. Compute SHA256 of the lowercase org name, prefix with `sha256:`, and truncate to 16 hex characters (same convention as member identity resolution).
 
 **Computing member_hash:** Use the current member's hash from the session bootstrap context. If not available (e.g., running during an incomplete install), compute from the member's email using the same SHA256 convention.
 
@@ -109,7 +109,7 @@ After all uploads complete, summarize: "{N} log(s) uploaded. Thank you — this 
 
 ### Remote Filesystem Access
 
-This task may use `aifs_read` to read `org-config.json` for the org name hash. If the remote filesystem exec tools are not available (e.g., running before the exec bundle is available), fall back to reading `.agent-index/install-state.json` locally. This is one of the few tasks where exec tool unavailability is acceptable — the upload should work even during a partially completed install.
+This task may use `aifs_read` to read `org-config.json` for the org name hash. If the remote filesystem exec tools are not available (e.g., running before the exec bundle is available), fall back to reading `.agent-index/install-state.json` locally; the same fallback applies when the local adapter is older than gdrive 2.12.0 / onedrive 2.8.0 or its `adapter.json` can't be read (Step 3). This is one of the few tasks where exec tool unavailability is acceptable — the upload should work even during a partially completed install.
 
 ### Behavior
 
