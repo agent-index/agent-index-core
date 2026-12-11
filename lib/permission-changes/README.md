@@ -26,11 +26,11 @@ Exit codes: `0` ok; `2` invalid input or usage. On exit 2, stdout carries only
 
 | Command | Input | Output |
 |---|---|---|
-| `plan` | `{calling_task, purpose, confirmer: admin\|owner\|collection_admin, mode?: independent\|all_or_nothing, changes[], current: {resource → listing (+ owner?, location?)}, current_parent?: {resource → listing of its parent folder}, org: {backend, all_members_group, member_identities[]}}` | `{rows[], nothing_to_change, standard_rows[], high_impact_rows[], consequence_lines[], table_markdown, confirmation_prompt}` |
+| `plan` | `{calling_task, purpose, confirmer: admin\|owner\|collection_admin, mode?: independent\|all_or_nothing, changes[], current: {resource → listing (+ owner?, location?)}, current_parent?: {resource → listing of its parent folder}, org: {backend, all_members_group, member_identities[]}}` | `{rows[], nothing_to_change, standard_rows[], high_impact_rows[], opt_in_rows[], consequence_lines[], table_markdown, confirmation_prompt}` |
 | `verify` | `{plan: <plan output>, confirmation: {standard: all\|none, declined_rows[], high_impact_confirmed[]}, apply_results: {row → {ok:true, result} \| {ok:false, error:{code,message}}}, post: {resource → listing (+ owner?) \| {error}}, post_parent?: {resource → listing of its parent folder}}` | `{run_result: complete\|partial\|none, rows[] (with final state), needs_recheck, revert_offer, summary_lines[]}` |
 | `record` | `{run: {calling_task, purpose, confirmer_role, backend, rows, run_result, confirmation_text?, per_row_confirmations?, ts?, run_id?}}` | `{line}`: one JSONL line for `members/{hash}/state/permission-changes.jsonl` |
 
-A change is `{op: share|unshare|transfer_ownership, resource: id:{itemId}|/abs/path, resource_label?, is_folder?, recipient, role (share only: reader|commenter|writer), inherit? (share only), reason? (defaults to the run's `purpose`), source}`.
+A change is `{op: share|unshare|transfer_ownership, resource: id:{itemId}|/abs/path, resource_label?, is_folder?, recipient, role (share only: reader|commenter|writer), inherit? (share only), opt_in? / opt_in_if_outside_org? (share only; § "Opt-in rows"), reason? (defaults to the run's `purpose`), source}`.
 
 `org.member_identities` is every registry member's `email` and `sharing_identity`, **plus** any identities the caller declares as org members for this run (e.g. `invite-member`'s new member, whose registry entry is written later). Append those to the same array.
 
@@ -49,7 +49,13 @@ A listing is what `aifs_get_permissions` returned for the resource: `{listing_ve
 - **Unshare.** No direct entry and the recipient's best access is unknown → no-op "I can't tell whether this access is set on the item or inherited, so it can't be removed here". Fallback when the parent can't be addressed at all (an `id:` resource whose listing has no `parent`, or a drive root): an `inherited: null` entry that isn't a `site_group` is proposed (`parent_fallback: true`), as in 4.2.0; a backend refusal comes back as `failed`. Verify: `applied` only when no entry for the recipient is direct; an unknown one left over is `verify_mismatch` ("I can't confirm it's removed").
 - **Share verify.** `applied` when the recipient has an entry that isn't inherited (direct or unknown) at the requested role or higher; an older adapter's `inherited_from` still reads as inherited (finding 93's earlier-row rule unchanged).
 
-Part B (core 4.3.0, MV2) adds the outside-org opt-in fields (`opt_in`, `opt_in_if_outside_org`) on top of this.
+## Opt-in rows (core 4.3.0, Q10)
+
+A `share` change may carry `opt_in: true`, or `opt_in_if_outside_org: true` (booleans; on any other `op` a validation error). With the second, `plan` sets `opt_in: true` on the row exactly when it finds the recipient outside the org (from `org.member_identities`), so a caller that can't read the registry (the private-space move, `lib/member-space-move/`) still gets "default off" for people outside the org.
+
+- An opt-in row is high impact: it is in `high_impact_rows` and also in `opt_in_rows`, and "confirm" alone never applies it. It is applied only when its number is in `high_impact_confirmed` (the confirmer said yes to that line).
+- `table_markdown` shows opt-in rows in their own section, **Only if you keep the line** (not set up unless you say yes to it), after "Needs individual confirmation"; their Why cell adds "not re-created unless you keep this line". The consequence line reads "{who} (outside your org) will keep {read / comment / edit} access to {item} only if you say yes to #{n}." ("(outside your org)" only when it is).
+- `verify` gives a declined opt-in row the state `declined`. `run_result` is unchanged: a declined row isn't satisfied, so a run with one is `partial` (or `none`). A caller that needs "every row the member confirmed was applied" reads the row states, not `run_result`. `record` keeps `opt_in: true` on the row.
 
 ## Final states
 
@@ -70,6 +76,6 @@ tenant first (findings 72, 75).
 
 ## Tests
 
-`node --test lib/permission-changes/permission-changes.test.js` runs Phase U of `retire-permission-helper-test-plan.md` and the core 4.3.0 listing cases P-U1 to P-U21.
+`node --test lib/permission-changes/permission-changes.test.js` runs Phase U of `retire-permission-helper-test-plan.md` and the core 4.3.0 listing cases P-U1 to P-U21 and opt-in cases O-U1 to O-U5.
 
 <!-- AIFS:FILE-END -->

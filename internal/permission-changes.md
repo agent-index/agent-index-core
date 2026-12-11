@@ -3,7 +3,7 @@
 **Added in:** agent-index-core 3.32.0. It replaced the `permission-change-helper` skill, which core 4.0.0 removed.
 **Normative model:** `agent-index-core/runtime-reference.md` § "Permission changes: list, confirm, apply, verify"
 **Used by:** every agent-index workflow that grants, removes or transfers access:
-- core: `invite-member`, `remove-member`, `publish-updates` (6e), `apply-updates` (Migration 4), `create-org`, `templates/regenerate-bootstrap`
+- core: `invite-member`, `remove-member`, `publish-updates` (6e), `apply-updates` (Migration 4; Step 4.5, the private-space move), `create-org`, `templates/regenerate-bootstrap`
 - marketplace: `install-collection` (5.5), `upgrade-collection`, `uninstall-collection`
 - every collection task that shares content
 
@@ -43,6 +43,7 @@ Not an API member. Referenced from task files as: *"Follow `/agent-index-core/in
 | `confirmer` | `admin` (org admin: install, upgrade, publish, invite/remove-member, create-org) · `owner` (sharing your own content) · `collection_admin` (a collection's backend-enforced admin role, e.g. client-intelligence add/remove-admin) |
 | `mode` | `independent` (default) · `all_or_nothing` (stop at the first failure; declining any row applies nothing) |
 | `reason` | Optional, per change. Shown in the table's "Why" column; defaults to the run's `purpose`. |
+| `opt_in` · `opt_in_if_outside_org` | Optional, `share` only (core 4.3.0). `opt_in: true` makes the row an **opt-in row**: not set up unless the person says yes to that line (Step 5). `opt_in_if_outside_org: true` does the same only when the script finds the recipient outside the org, for a caller that can't read the registry (apply-updates' private-space move). |
 | `source` | Where this change came from. **Required on every change.** Must be one of: |
 | | · `task_spec`: fixed by the calling task's own definition |
 | | · `collaborative_acls`: from the collection's `collaborative-acls.json` |
@@ -146,6 +147,11 @@ with *"already has writer — more than this needs"* (`excess_access: true`, fin
 procedure never removes access it wasn't asked to; the caller may point the person at the place to
 tighten it (see `verify-workspace-policy`).
 
+**Opt-in rows** (`opt_in_rows`, core 4.3.0) come in their own section, **Only if you keep the line**
+(not set up unless you say yes to it), with "not re-created unless you keep this line" in the Why
+column, and their consequence line says who will keep which access "only if you say yes to #{n}".
+Show it as produced, like the rest of the table.
+
 Rules:
 - **One table per task invocation and purpose.** Never merge changes from different tasks or
   reasons into one table.
@@ -162,8 +168,16 @@ Only the person's **next turn** counts as their answer to this table.
 | Anything else: a question, an edit, a new request, a change of subject | **The whole run is cancelled.** Every row is `declined`. Nothing is applied. If they then want changes, re-plan from Step 2 and show a fresh table |
 
 Then, for each row in `high_impact_rows` (removing access, transferring ownership, turning off
-inherited access), ask **one at a time**, by number. For example: *"Confirm #3: remove Pat's
+inherited access), ask **one at a time**, by number (opt-in rows are asked as below instead). For example: *"Confirm #3: remove Pat's
 access to 'Q4 GTM'?"* Each needs its own clear yes. Anything else declines that row.
+
+**Opt-in rows** are in `high_impact_rows` too, so "confirm" never applies them. Ask each one after
+the table, one at a time, after the other high-impact rows: *"Keep #{n}: {who} (outside your org)
+can {read / comment on / edit} {item}? (yes / no)"* (leave out "(outside your org)" when the row
+isn't flagged so). Only a clear yes confirms it (record it in `high_impact_confirmed`); anything else,
+or no answer, declines it, and a declined opt-in row is `declined` like any other. A run with a
+declined row is `partial` (or `none`); a caller that needs "every row the person confirmed was
+applied" reads the row states, not `run_result`.
 
 **`all_or_nothing` mode:** collect every confirmation (table and individual rows) **before applying anything**. If the person declines **any** row, nothing is applied and every row is `declined`; a half-confirmed atomic set is not a confirmation of the set. Say so: *"These changes only make sense together, so I haven't applied any of them."*
 
