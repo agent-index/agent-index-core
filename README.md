@@ -17,7 +17,7 @@ This repository is the starting point for every agent-index deployment.
 
 **Update management tasks**:
 - **Publish Updates** — (admin) generates update instructions from org changes and publishes them for members
-- **Apply Updates** — (member) reads pending update instructions and applies them locally
+- **Apply Updates** — (member) reads pending update instructions and applies them locally; also offers to move a private space that sits on the org's Shared Drive (or SharePoint library) to the member's own My Drive (or OneDrive), using the move script in `lib/member-space-move/` (core 4.3.0)
 
 **Org management tasks**:
 - **Create Org** — first-time org configuration
@@ -134,6 +134,9 @@ Agent-index uses a two-tier filesystem: member files are local, org/shared files
   /projects/                          ← example: installed marketplace collection
   /shared/
     /members/artifacts/               ← per-member shared artifact namespace
+      /{member_hash}/
+        member-folder.json            ← handshake: where the member's private space is (and any move record)
+        space-move-report.json        ← left by a private-space move, for the admin report (no file names)
     /marketplace-cache/
     /bootstrap/
       member-bootstrap.zip            ← bootstrap zip for new members
