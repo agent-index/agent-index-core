@@ -42,6 +42,10 @@ On demand, whenever a member wants to see who has access to a resource.
 
 ## Workflow
 
+### Step 0: Adapter check
+
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
 ### Step 1: Determine the path
 
 If a path was supplied as an argument: use it directly.
@@ -63,13 +67,13 @@ Resolve a friendly description (e.g., "the pricing-refresh project") to a path v
 result = aifs_get_permissions(path=<path>, include_inherited=true)
 ```
 
-Address the resource the way the backend resolves it (runtime-reference.md § "Addressing: Owned Content and Sharing", finding 63): org items by path on OneDrive (a bare `id:{itemId}` there resolves against the member's own drive) or by `id:{drive_id}:{item_id}`; on gdrive a path or `id:{itemId}`. A bare `id:` is right on OneDrive only for the member's own space.
+Org items by plain path. Owned or shared content by the `id:` address its pointer gives: on OneDrive the qualified `id:{item_drive_id}:{item_id}` when the pointer has a non-null `item_drive_id`, else the bare `id:{item_id}` (an older pointer, or the caller's own drive); on Google Drive always the bare `id:{item_id}` (ids are global there and the adapter has no qualified form).
 
 Default `include_inherited` to `true` so the member sees the full picture (explicit + inherited grants). They can ask to filter to explicit-only ("show me just the explicit grants") and the task re-runs with `include_inherited: false`.
 
 ### Step 3: Resolve subjects to display names where possible
 
-The response has `subject` fields that are emails (or group addresses). Read `org-config.json` and `members-registry.json` per the same addressing rule (gdrive by id anchor, OneDrive by path). For each email:
+The response has `subject` fields that are emails (or group addresses). Read `/org-config.json` and `/members-registry.json`. For each email:
 
 1. If it matches an entry in `members-registry.json`, attach the display name.
 2. If it matches `org-config.json admins[].email`, append "(admin)".
@@ -99,7 +103,7 @@ If the result has 0 permissions: surface "No explicit or inherited permissions f
 
 If the call returns `ACCESS_DENIED`: surface "I can't see permissions on `{path}` — your access doesn't include permission inspection. Ask whoever owns this resource."
 
-If the call returns `PATH_NOT_FOUND`: on OneDrive, if you used a bare `id:` for an org item, re-address it by path (or `id:{drive_id}:{item_id}`) and retry once — that error is the addressing form, not a missing item. Otherwise surface "No resource exists at `{path}`. Did you mean a different path?"
+If the call returns `PATH_NOT_FOUND`: surface "No resource exists at `{path}`. Did you mean a different path?"
 
 ---
 

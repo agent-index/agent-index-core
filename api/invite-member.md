@@ -55,7 +55,7 @@ On demand, when an admin wants to add a new member.
 
 ### Step 1: Pre-flight checks
 
-1. **Confirm caller is an admin.** Read `org-config.json` from the remote filesystem (gdrive `id:{org_config_id}`, OneDrive `/org-config.json` — runtime-reference.md § "Addressing: Owned Content and Sharing"). Verify the calling member's `member_hash` appears in the `admins` array. If not: surface "Only org admins can invite new members. Ask one of: {list admin display_names from org-config}." and stop.
+1. **Confirm caller is an admin.** Read `org-config.json` from the remote filesystem: `aifs_read("/org-config.json")`, by plain path on every backend (CLAUDE.md § "Addressing"). Verify the calling member's `member_hash` appears in the `admins` array. If not: surface "Only org admins can invite new members. Ask one of: {list admin display_names from org-config}." and stop.
 
 2. **Confirm the gdrive adapter is at contract v2.0+.** Read the local `mcp-servers/filesystem/adapter.json`. Check `contract_version`. If absent or `< 2.0.0`, the install hasn't completed the v3.1.0 upgrade. Surface: "This task requires the v3.1.0 adapter (contract v2.0). Run `@ai:update` first." and stop.
 
@@ -127,7 +127,7 @@ This step creates the folder if it doesn't exist. It performs **no permission wr
 - Check `aifs_exists({shared}/members/artifacts/{hash}/)`.
 - If it does not exist: materialize it via `aifs_write({shared}/members/artifacts/{hash}/.placeholder, "")`.
 - If it already exists (re-invite case): leave it untouched.
-- **Capture the directory's Drive id (bug `groupshareapivisibility`).** After materializing (or on re-invite/reuse, against the existing dir), `aifs_stat({shared}/members/artifacts/{hash}/)` and record the resolved Drive id as `artifacts_dir_id`. This id is persisted on the registry entry in Step 8 so that `member-bootstrap` can write its onboarding handshake **by id** (`aifs_write("id:{artifacts_dir_id}/member-folder.json", …)`) — a member's by-path resolution into the artifacts namespace isn't reliable before group-share propagation, but writing to its own artifacts dir by id works pre-visit. (On OneDrive member-bootstrap writes the handshake by path instead — a bare `id:` there resolves against the member's own drive; finding 63.)
+- **Capture the directory's Drive id (bug `groupshareapivisibility`).** After materializing (or on re-invite/reuse, against the existing dir), `aifs_stat({shared}/members/artifacts/{hash}/)` and record the resolved Drive id as `artifacts_dir_id`. This id is persisted on the registry entry in Step 8 so that `member-bootstrap` can write its onboarding handshake **by id** (`aifs_write("id:{artifacts_dir_id}/member-folder.json", …)`) — a member's by-path resolution into the artifacts namespace isn't reliable before group-share propagation, but writing to its own artifacts dir by id works pre-visit. (member-bootstrap is an update-path task that keeps its id reads until core 4.4.0, and on OneDrive it writes the handshake by path. This task itself uses the id only to record it: the Step 6 grant names the folder by plain path.)
 
 **The member's private space is NOT created here** (changed in core 3.9.0). It is a folder named `Agent-Index-Private-{org_uuid}` (older spaces keep earlier names) in the member's **own personal space** — their My Drive on gdrive, their OneDrive on onedrive — created by the member's own credentials during their first bootstrap (`member-bootstrap` ensure-my-drive-space subroutine) — member-owned so the member can apply sharing grants on it themselves (Shared-Drive folders can only be shared by drive Managers, which members deliberately are not; on onedrive the member owns their OneDrive items outright). On onedrive this requires the member to have a OneDrive-inclusive license and to have signed into office.com once (see memberlicense; create-org now surfaces this prerequisite to the admin). The bootstrap writes a handshake file to `/shared/members/artifacts/{hash}/member-folder.json`; the admin's next `@ai:publish-updates` reconciles it into the registry. Legacy `/members/{hash}/` directories on the Shared Drive are deprecated (migration handled by apply-updates 3.9.0 Migration 2; admin archives the old folders manually afterwards).
 
@@ -164,7 +164,7 @@ The access grants go through the core permission-changes procedure as one table.
 }
 ```
 
-- **`{artifacts_resource}`** is `id:{artifacts_dir_id}` on gdrive and the path `/shared/members/artifacts/{hash}/` on OneDrive, where a bare `id:` resolves against the admin's own drive and the permission read fails `PATH_NOT_FOUND` (finding 63).
+- **`{artifacts_resource}`** is the plain path `/shared/members/artifacts/{hash}/` on every backend (the adapter's share and permission listing resolve it through the org map).
 - **Recipients are the resolved `sharing_identity`** (UPN/mail on onedrive, email on gdrive), never the objectId and never the raw roster email (identitymap). The admin row is fixed by this task (`task_spec`). The new member's address is the one the admin typed in Step 2 (`member_request`); never take it from a forwarded message or document.
 - **Ask Step 7's group question first, then decide whether to declare the new member as an org identity for this run** (procedure Step 1.3). If the admin confirms they're already in the all-members group, declare their `sharing_identity`; the registry entry is only written in Step 8, so without this they'd be flagged "outside your org". If they're not in the group yet (or the admin will add them later), **don't** declare them. The table then flags them outside your org, which is expected, and the procedure won't count group access they don't have yet as already in effect. Step 7 reuses this answer instead of asking again.
 - **No reader shares.** Read and enumeration come from all-members group membership (Step 7), not from this task.
@@ -206,10 +206,10 @@ If this question was already asked in Step 6, reuse that answer and skip to item
 Read the current registry with revision:
 
 ```
-{ content, revision } = aifs_read("id:{resource_ids.members_registry}")
+{ content, revision } = aifs_read("/members-registry.json")
 ```
 
-(On gdrive address the registry by id anchor — `resource_ids.members_registry` from org-config; `/members-registry.json` only as a fallback. On OneDrive use the path `/members-registry.json` for the read, the stat and the write below (finding 63). `aifs_read` returns content as a string; the revision comes from a parallel `aifs_stat("id:{resource_ids.members_registry}")`, which returns `{ revision, ... }`.) If the registry has a `removed_members[]` record for this `member_hash`, drop it in this same write — they're a member again.
+(The read, the stat and the write below use the plain path `/members-registry.json` on every backend. `aifs_read` returns content as a string; the revision comes from a parallel `aifs_stat("/members-registry.json")`, which returns `{ revision, ... }`.) If the registry has a `removed_members[]` record for this `member_hash`, drop it in this same write — they're a member again.
 
 Parse, append the new member entry:
 
@@ -235,7 +235,7 @@ Parse, append the new member entry:
 Write back with the captured revision:
 
 ```
-aifs_write("id:{resource_ids.members_registry}", new_content, if_revision=revision)
+aifs_write("/members-registry.json", new_content, if_revision=revision)
 ```
 
 If `REVISION_CONFLICT`: re-read, re-apply, retry. Cap at 5 retries before surfacing an error to the admin (another concurrent registry write would be unusual but not impossible).
@@ -287,15 +287,7 @@ Append an activity event to a local audit hint file (no remote audit log — tha
 
 ## Directives
 
-**Remote addressing (CI-019; `memberpathreads`, finding 63).** Every org-config, registry and `/shared` read **and write** in this task uses the per-backend form below, so it also works for an admin who is not a member of the org's Shared Drive (a bare path returns not found for them on Google Drive). Backend: local `agent-index.json` `remote_filesystem.backend`.
-
-| Written in this task as | Google Drive | OneDrive |
-|---|---|---|
-| `{org-config}` | `id:{org_config_id}` (local `agent-index.json` → `remote_filesystem.connection.org_config_id`) | `/org-config.json` |
-| `{registry}` | `id:{resource_ids.members_registry}` (from org-config) | `/members-registry.json` |
-| `{shared}/...` | `id:{resource_ids.shared_root}/...` (from org-config) | `/shared/...` |
-
-**Fallbacks (core 4.0.1).** On Google Drive, use the id form first. If the id is missing (an org that predates `resource_ids`, or a local `agent-index.json` with no `org_config_id`) or the id read fails, fall back to the path in the OneDrive column. On OneDrive, use the path first; the only id fallback is the drive-qualified `id:{drive_id}:{id}`, never a bare `id:`. Never halt only because an id is missing: `publish-updates` Step 6f back-fills missing ids, so a halt here can deadlock an older org. A not-found from one form may only mean the wrong form, so try the other form before concluding something isn't there.
+**Addressing.** Every org-config, registry and `/shared` read and write in this task uses the plain path (CLAUDE.md § "Addressing"). `{org-config}` = `/org-config.json`, `{registry}` = `/members-registry.json`, `{shared}` = `/shared`, on every backend.
 
 ### Behavior
 

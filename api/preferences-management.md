@@ -113,6 +113,10 @@ How routing *uses* these mappings (precedence, matching, collisions) belongs to 
 
 The rule that matters: **`apply-updates` merges collection defaults by exact phrase.** A default phrase that is missing from the file is added back on the next update. A default phrase marked `member-custom` is left alone. Every operation below follows from that.
 
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
+This skill's only org reads are the collection triggers read by "Delete a phrase" and "Reset" below, so the adapter check runs before that read, the first `aifs_*` call; preference, alias and other routing changes are local and don't need it. On a stop, make no change to `routing.json`.
+
 **"Show my phrases" / "edit my routing"**
 List active mappings grouped by collection and capability, showing the phrases for each. Mark the ones the member has customized. Mention how many phrases are switched off, and show them only if asked. Use capability names and descriptions, not file fields.
 
@@ -143,7 +147,7 @@ Then:
 When the triggers can't be read, switching off is the safe choice. A switched-off row that turns out not to be a default does no harm. A removed row that turns out to be a default comes back on the next update.
 
 **"Reset"** (one phrase, one collection, or all)
-Read the collection's current declared triggers from its `collection.json`. Read it the way CLAUDE.md § "How to execute a skill or task" reads collection files: by id anchor (`id:{folder_id}/collection.json`) on Google Drive, by path (`/{collection}/collection.json`) on OneDrive, where a bare `id:` resolves against the member's own drive (finding 63). Then:
+Read the collection's current declared triggers from its `collection.json`. Read it the way CLAUDE.md § "How to execute a skill or task" reads collection files: `aifs_read("/{collection}/collection.json")`, by plain path on every backend (after the adapter check above). Then:
 - For each default phrase in scope whose capability the member has installed (core and marketplace exempt, as in `apply-updates` Phase 4 step 4 — finding 90): restore it with the collection's current `capability`, set `source: collection-default` and `active: true`.
 - Remove `member-custom` rows in scope that are not collection defaults. Before resetting, list exactly what will be removed and what will be restored.
 - If the collection's `collection.json` can't be read, say so and do not reset. Never guess defaults.

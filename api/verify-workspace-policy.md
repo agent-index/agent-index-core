@@ -57,7 +57,7 @@ For the second list, the task surfaces a checklist with direct links to the rele
 
 ### Step 1: Confirm caller is an admin
 
-Read `org-config.json` (gdrive `id:{org_config_id}`, OneDrive `/org-config.json` — runtime-reference.md § "Addressing: Owned Content and Sharing"). Verify the calling member is in the `admins` array. If not: surface "verify-workspace-policy is admin-only — its results would be uninformative for non-admins anyway, since some checks require admin-level Drive access." Stop.
+Read `org-config.json`: `aifs_read("/org-config.json")`, by plain path on every backend (CLAUDE.md § "Addressing"). Verify the calling member is in the `admins` array. If not: surface "verify-workspace-policy is admin-only — its results would be uninformative for non-admins anyway, since some checks require admin-level Drive access." Stop.
 
 ### Step 2: Check `all_members_group` field is set
 
@@ -102,7 +102,7 @@ If it returns `ACCESS_DENIED` or `INVALID_SCOPE`: WARN. The admin doesn't have S
 
 ### Step 5.5: Check that collection code folders are read-only for members (finding 65)
 
-For each `installed_collections[]` entry in org-config (core, marketplace and every installed collection), read the code folder's access: on gdrive `aifs_get_permissions("id:{folder_id}", include_inherited=true)`, on OneDrive `aifs_get_permissions("/{name}", include_inherited=true)` (a bare `id:` there resolves against your own drive — finding 63). If the `all_members_group` (or a broader site group) holds `writer` there, directly or inherited, record **INFO: member-writable code** for that collection. Members only need `reader`; a member could edit a capability definition every other member then runs.
+For each `installed_collections[]` entry in org-config (core, marketplace and every installed collection), read the code folder's access: `aifs_get_permissions("/{name}", include_inherited=true)`, by plain path on every backend. If the `all_members_group` (or a broader site group) holds `writer` there, directly or inherited, record **INFO: member-writable code** for that collection. Members only need `reader`; a member could edit a capability definition every other member then runs.
 
 This check is informational. It never changes access, and the permission-changes procedure never removes access it wasn't asked to (it reports such rows as "already has writer — more than this needs").
 

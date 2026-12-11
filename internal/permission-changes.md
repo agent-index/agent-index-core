@@ -36,7 +36,7 @@ Not an API member. Referenced from task files as: *"Follow `/agent-index-core/in
 | Field | Values |
 |---|---|
 | `op` | `share` · `unshare` · `transfer_ownership` |
-| `resource` | Address it the way the backend resolves it (finding 63). **gdrive:** `id:{itemId}` (preferred) or an absolute path. **onedrive:** the absolute path for org items (`/{collection}`, `/shared/...`), or the drive-qualified `id:{driveId}:{itemId}`; a bare `id:{itemId}` only for an item in the confirming person's own drive (their member space), because on OneDrive a bare id resolves against the caller's own drive. Never the composite `id:{folder}/{name}`. |
+| `resource` | An org location by its plain path (`/{collection}`, `/shared/...`) on every backend; owned or shared content by the `id:` address its pointer or stat gives: on OneDrive the qualified `id:{item_drive_id}:{item_id}` when `item_drive_id` is present and non-null, else the bare `id:{item_id}` (the caller's own drive, or an older pointer); on Google Drive always the bare `id:{item_id}` (no qualified form there). A caller's `id:` resource for an org location (an older or third-party collection, e.g. CodePath's) is accepted as given, not refused or rewritten. Never the composite `id:{folder}/{name}`. |
 | `recipient` | An email or group address. On onedrive, the member's `sharing_identity` (UPN). Anyone outside the org is allowed and is flagged. On onedrive (adapter 2.7.1+) an address outside the tenant gets Microsoft's invitation email; the tenant's external-sharing settings can refuse it (`EXTERNAL_SHARE_BLOCKED`, Step 7). |
 | `role` | `share` only: `reader` · `commenter` · `writer` |
 | `inherit` | `share` only. Default `true`. `false` removes inherited access on the item (gdrive only; on onedrive it is additive). |
@@ -59,6 +59,12 @@ might want, ask them in plain words. If they then ask for it themselves, it beco
 
 ---
 
+## Step 0: Adapter check
+
+**Adapter check (core 4.3.0).** Read the local `mcp-servers/filesystem/adapter.json` (`name`, `version`). Compare versions numerically, one component at a time (2.9.0 is below 2.12.0; 2.10.0 is not below 2.8.0). If `name` is `agent-index-filesystem-gdrive` and `version` is below 2.12.0, or `agent-index-filesystem-onedrive` and below 2.8.0, or the file can't be read, stop before reading anything from the org and say: "This needs a newer filesystem adapter than this computer has ({version}, or "unknown"). Say `@ai:update` to install the one your org has published." This task names org locations by plain path, which older adapters can't resolve for every member.
+
+When this check stops, no change is applied: return to the calling task (Step 9) with every row in state `not_attempted`, `reason_text` set to the sentence above, and `run_result: "none"`. No dependent step is satisfied.
+
 ## Step 1: Pre-flight
 
 1. **Adapter contract.** Read local `mcp-servers/filesystem/adapter.json` → `contract_version`. If
@@ -77,11 +83,8 @@ might want, ask them in plain words. If they then ask for it themselves, it beco
    - `all_members_group` ← org-config `remote_filesystem.connection.all_members_group`
    - `backend` ← org-config `remote_filesystem.backend`
    - `member_identities` ← every member's `email` and `sharing_identity` from
-     `members-registry.json`. On gdrive read it by id anchor: org-config
-     `resource_ids.members_registry`. On onedrive read `/members-registry.json` by path (runtime-reference.md
-     § "Addressing: Owned Content and Sharing", `memberpathreads`). If the id is still `null` (only
-     during `create-org`, before Step 11.5), read it by path; the admin creating the org can
-     resolve root paths.
+     `members-registry.json`: `aifs_read("/members-registry.json")`, by plain path on every backend
+     (CLAUDE.md § "Addressing").
    - **Plus** any identities the caller declares as org members for this run that aren't in the
      registry yet. Example: `invite-member` passes the new member's `sharing_identity`, because the
      registry entry is written after the grants. These are not flagged outside your org.
@@ -94,7 +97,7 @@ For a `transfer_ownership` on gdrive, also record `location` as `shared_drive` o
 If a read fails with `ACCESS_DENIED` or `PATH_NOT_FOUND`, stop and tell the person in plain words.
 Don't guess at current access. (On onedrive a `PATH_NOT_FOUND` on a bare `id:{itemId}` for an org
 item is an addressing error, not a missing item: the caller re-addresses it by path or as
-`id:{driveId}:{itemId}` — finding 63.)
+`id:{driveId}:{itemId}`; runtime-reference.md § "Addressing: Owned Content and Sharing".)
 
 ## Step 3: Plan
 

@@ -39,7 +39,7 @@ The org admin describes what they want to change, or invokes the marketplace flo
 
 ### Step 1: Read Org Configuration and Verify Admin
 
-Read `org-config.json` by backend (runtime-reference.md § "Addressing: Owned Content and Sharing", finding 63): gdrive `aifs_read("id:{org_config_id}")` (`org_config_id` from the local `agent-index.json`), with the path `/org-config.json` as the fallback; OneDrive `/org-config.json` first, then `id:{drive_id}:{org_config_id}`. Treat it as missing only if every form returns not-found — an admin off the Shared Drive gets FILE_NOT_FOUND on the bare path, and create-org Step 1 hands exactly that admin to this task (bug `20261011-8d20ea22-183003-2dea`).
+Read `org-config.json`: `aifs_read("/org-config.json")`, by plain path on every backend (CLAUDE.md § "Addressing"); the executor resolves it for an admin who isn't on the org's Shared Drive too, whom create-org Step 1 hands to this task (bug `20261011-8d20ea22-183003-2dea`).
 
 If `org-config.json` does not exist or cannot be read (authentication failure, connectivity issue): check `aifs_auth_status()`. If `authenticated: false` with `needs_auth: false` or `reason` `credential_lock_busy`, `network_error`, `tls_or_proxy_error` or `credential_write_failed`, report the `detail` and halt (a connection or local-storage problem, not an expired sign-in). Otherwise, if `authenticated: false`, attempt automatic re-authentication via `aifs_authenticate` and retry the read. If re-auth succeeds and the file exists, proceed normally. If the file does not exist: surface "Your org configuration couldn't be loaded. This could mean the org hasn't been configured yet — say '@ai:create-org' to get started." Halt. If re-auth fails: surface "Your org configuration couldn't be loaded and I wasn't able to restore your remote connection. Try '@ai:member-bootstrap' to troubleshoot." Halt.
 
@@ -280,15 +280,7 @@ After the marketplace flow completes (if the admin installed or upgraded collect
 
 All `aifs_*` operations are invoked via the on-demand executor shell wrapper: `bash <project_dir>/mcp-servers/filesystem/aifs-exec.sh <tool_name> '<json_args>'`. Each call runs a fresh Node process, executes one operation, and exits. There is no persistent server or bridge. If the shell wrapper is not found, the exec bundle is missing from the install — surface an error and suggest '@ai:member-bootstrap'. In Cowork, `<project_dir>` resolves to the mounted workspace directory containing `agent-index.json`.
 
-**Remote addressing (CI-019; `memberpathreads`, finding 63).** Every org-config, registry and `/shared` read **and write** in this task uses the per-backend form below, so it also works for an admin who is not a member of the org's Shared Drive (a bare path returns not found for them on Google Drive). Backend: local `agent-index.json` `remote_filesystem.backend`.
-
-| Written in this task as | Google Drive | OneDrive |
-|---|---|---|
-| `{org-config}` | `id:{org_config_id}` (local `agent-index.json` → `remote_filesystem.connection.org_config_id`) | `/org-config.json` |
-| `{registry}` | `id:{resource_ids.members_registry}` (from org-config) | `/members-registry.json` |
-| `{shared}/...` | `id:{resource_ids.shared_root}/...` (from org-config) | `/shared/...` |
-
-**Fallbacks (core 4.0.1).** On Google Drive, use the id form first. If the id is missing (an org that predates `resource_ids`, or a local `agent-index.json` with no `org_config_id`) or the id read fails, fall back to the path in the OneDrive column. On OneDrive, use the path first; the only id fallback is the drive-qualified `id:{drive_id}:{id}`, never a bare `id:`. Never halt only because an id is missing: `publish-updates` Step 6f back-fills missing ids, so a halt here can deadlock an older org. A not-found from one form may only mean the wrong form, so try the other form before concluding something isn't there.
+**Addressing.** Every org-config, registry and `/shared` read and write in this task uses the plain path (CLAUDE.md § "Addressing"). `{org-config}` = `/org-config.json`, `{registry}` = `/members-registry.json`, `{shared}` = `/shared`, on every backend.
 
 ### Behavior
 

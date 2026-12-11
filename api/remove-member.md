@@ -52,7 +52,7 @@ On demand, when a member leaves the team or org.
 
 ### Step 1: Pre-flight
 
-1. **Confirm caller is an admin.** Read `org-config.json` (gdrive `id:{org_config_id}`, OneDrive `/org-config.json` — runtime-reference.md § "Addressing: Owned Content and Sharing"). Verify the calling member's `member_hash` is in the `admins` array. If not: surface "Only org admins can remove members." and stop.
+1. **Confirm caller is an admin.** Read `org-config.json`: `aifs_read("/org-config.json")`, by plain path on every backend (CLAUDE.md § "Addressing"). Verify the calling member's `member_hash` is in the `admins` array. If not: surface "Only org admins can remove members." and stop.
 
 2. **Refuse self-removal of the sole admin.** If the email being removed is in the `admins` array AND it's the only admin, surface "Cannot remove the only admin. Add another admin first via `@ai:edit-org`, then retry." and stop.
 
@@ -60,7 +60,7 @@ On demand, when a member leaves the team or org.
 
 ### Step 2: Find the member
 
-Compute `member_hash = sha256(email.toLowerCase()).hex.slice(0, 16)`. Read `members-registry.json` (gdrive by id: `id:{resource_ids.members_registry}`; OneDrive by path: `/members-registry.json`) and locate the entry with this hash. If absent: surface "No member with email `{email}` is in the registry. Are you sure that's the right email?" and stop.
+Compute `member_hash = sha256(email.toLowerCase()).hex.slice(0, 16)`. Read `members-registry.json` (`aifs_read("/members-registry.json")`, by plain path on every backend) and locate the entry with this hash. If absent: surface "No member with email `{email}` is in the registry. Are you sure that's the right email?" and stop.
 
 Confirm to the admin:
 
@@ -115,7 +115,7 @@ It does NOT walk the broader ACL graph looking for orphan grants on project reso
      "confirmer": "admin",
      "mode": "independent",
      "changes": [
-       { "op": "unshare", "resource": "id:{artifacts_dir_id}", "resource_label": "{display_name}'s artifacts folder (/shared/members/artifacts/{member_hash}/)", "is_folder": true,
+       { "op": "unshare", "resource": "/shared/members/artifacts/{member_hash}/", "resource_label": "{display_name}'s artifacts folder (/shared/members/artifacts/{member_hash}/)", "is_folder": true,
          "recipient": "{sharing_identity}", "reason": "Granted by invite-member; removed on offboarding", "source": "current_state" },
        { "op": "unshare", "resource": "/members/{member_hash}/", "resource_label": "{display_name}'s legacy member folder", "is_folder": true,
          "recipient": "{sharing_identity}", "reason": "Legacy pre-3.9.0 grant; removed on offboarding", "source": "current_state" }
@@ -123,7 +123,7 @@ It does NOT walk the broader ACL graph looking for orphan grants on project reso
    }
    ```
 
-   - Include the legacy row only if `/members/{member_hash}/` exists. Use the `/shared/members/artifacts/{member_hash}/` path if the entry has no `artifacts_dir_id`, **and always on OneDrive** — there a bare `id:{artifacts_dir_id}` resolves against the admin's own drive and the permission read fails `PATH_NOT_FOUND` (finding 63).
+   - Include the legacy row only if `/members/{member_hash}/` exists. The artifacts row always names the folder by its plain path `/shared/members/artifacts/{member_hash}/`, on every backend (the adapter resolves it through the org map).
    - Removals are high-impact, so the procedure asks the admin to confirm each one individually.
    - A path where the member has no explicit grant shows as "no access to remove" and is skipped (skip condition 1).
 3. **Act on the result.**
@@ -135,14 +135,14 @@ It does NOT walk the broader ACL graph looking for orphan grants on project reso
 ### Step 3: Remove the entry (revision-aware)
 
 ```
-{ content, revision } = aifs_read("id:{resource_ids.members_registry}"), aifs_stat("id:{resource_ids.members_registry}")
+{ content, revision } = aifs_read("/members-registry.json"), aifs_stat("/members-registry.json")
 ```
-(On gdrive address the registry by id anchor; the root path is the fallback. On OneDrive use `/members-registry.json` for the read, stat and write — finding 63.)
+(The read, stat and write use the plain path `/members-registry.json` on every backend.)
 
 Parse, remove the entry whose `member_hash` matches, **and append a removal record** to the registry's top-level `removed_members[]` (create the array if absent): `{"member_hash", "email", "display_name", "removed": "{ISO 8601}", "removed_by": "{admin member_hash}"}` (`removalrecord`, core 4.0.0 live test finding 42 — without it a later re-invite saw only the leftover artifacts folder and called the person "an unfinished invite"). Write back with the captured revision:
 
 ```
-aifs_write("id:{resource_ids.members_registry}", new_content, if_revision=revision)
+aifs_write("/members-registry.json", new_content, if_revision=revision)
 ```
 
 On `REVISION_CONFLICT`: re-read, re-apply the removal, retry. Cap at 5 retries.
