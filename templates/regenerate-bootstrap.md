@@ -8,6 +8,8 @@ Callers as of core 3.5.0:
 - `publish-updates` Step 0c (added in 3.5.0). When the admin's local diff includes any file that ships in the bootstrap zip — automatically detected by Step 0b.
 - Future admin tasks that change bootstrap content should call this subroutine rather than re-implementing the procedure.
 
+Version stamp (core 4.3.0, finding 104): publish-updates passes `<publish-version>` (from core 4.3.0) and `<allow-skip>: true`, so Step 1.1 stamps the admin's install with the core version being published; edit-org never stamps (`<allow-skip>: false`, no `<publish-version>`). publish-updates' standing reconcile 6j applies Step 1.1 items 2–5 on its own, with the org's `agent_index_version` as `V`, when no zip is built.
+
 ## Input parameters
 
 The caller passes these as natural-language directive parameters to the executing agent before reading this template:
@@ -17,6 +19,7 @@ The caller passes these as natural-language directive parameters to the executin
 | `<project_dir>` | absolute path | The agent-index install directory (where `agent-index.json` lives at the root). |
 | `<source-trigger>` | free-text | Why this regen is happening. Used in the staging directory name and surfaced to the admin. e.g. `"gdrive bundle changed"`, `"admin edited all_members_group"`, `"CLAUDE.md refreshed"`. |
 | `<allow-skip>` | boolean (default false) | If true and the resulting zip is byte-identical to the existing remote zip, skip the upload and surface a no-op confirmation. Used by `publish-updates` to avoid unnecessary churn. |
+| `<publish-version>` | version string (optional) | The core version this publish is publishing; passed only by `publish-updates` (core 4.3.0 and later). Step 1.1 stamps it. |
 
 ## Procedure
 
@@ -38,6 +41,21 @@ Selected fields from `<project_dir>/org-config.json` are NOT in the zip directly
 If any required input file is missing locally, surface the error with the missing path and halt. Do not produce a zip with missing files.
 
 **Adapter vs core (finding 127, C2-F3).** Read `requires_adapter` from `<project_dir>/agent-index-core/collection.json` (absent means none) and compare the entry for this org's backend (`agent-index.json` `remote_filesystem.backend`) with `<project_dir>/mcp-servers/filesystem/adapter.json` `version`. If the deployed adapter is older, **don't build or upload a zip**: it would pair core's new instructions (CLAUDE.md, session hook) with an adapter that can't follow them, and a member who joins from it has no update step to protect them. Stop and tell the admin: "Not regenerating the bootstrap zip: core {core version} needs filesystem adapter {required}, and this org's deployed adapter is {deployed}. The current zip stays as it is. Deploy the adapter first (`@ai:edit-org` → Update adapter bundle), which regenerates the zip; don't invite new members until then." Return this to the caller as a failed regeneration (publish-updates reports a failed prerequisite as usual). This happens when an org upgrading from 4.1.x publishes core 4.2.0 before deploying the adapter.
+
+### Step 1.1: Version stamp (publish only; core 4.3.0, finding 104)
+
+After the adapter-vs-core check above (a refused regeneration stamps nothing) and before anything is copied into staging. The zip bakes in the local `agent-index.json`, and so does the admin's own install: without this, both keep the core version of whichever release last set it, while the org runs a newer one.
+
+1. **Decide `V`:**
+   - `<publish-version>` given → `V` = it.
+   - Else, `<allow-skip>` is `true` → `V` = `<project_dir>/agent-index-core/collection.json` `version`. Only publish-updates passes `true`; a 4.2.0 publish-updates (the one that ships 4.3.0) passes no version, and its refreshed clone holds exactly what it publishes.
+   - Else (edit-org, `<allow-skip>: false`) → **no stamp**; go to Step 2. edit-org can run after a clone refresh and before the publish, and stamping then would label the zip and the admin's install with a version the org hasn't published (the admin's next `@ai:update` would then hit apply-updates Migration 5's "not lowering it" warning).
+2. Read the local `<project_dir>/agent-index.json` `version` as `L`. If `L` equals `V`, or `V` is lower than `L` (compare numerically, part by part; never lower it, as Migration 5 doesn't): no stamp; go to Step 2.
+3. **Record where the install came from first.** The running admin's local `<project_dir>/members/{member_hash}/member-index.json` (`member_hash`: SHA-256 of the lowercase email, first 16 hex characters): if it exists and has no `core_version_before_sync`, set that field to `L` (shell-first write: compose the full JSON in memory, write with a single shell redirection, read back and `JSON.parse`). An existing value is kept. If the file doesn't exist, skip this item.
+4. Set `agent-index.json` `version` ← `V`. Compose it in memory together with the `org_config_id` re-stamp the caller just made (publish-updates Step 0c; 6j has none), write with a single shell redirection, read back, `JSON.parse`, and confirm `version` (and `remote_filesystem.connection.org_config_id`, when re-stamped).
+5. Say: "Stamped your install's core version {L} → {V} (the bootstrap zip carries it)."
+
+Step 5's content hash then covers the stamped `agent-index.json`, so a version change alone rebuilds the zip. The admin's next `@ai:update` shows "agent-index-core will be updated from {L} to {V}": Migration 5 keeps the `core_version_before_sync` recorded in item 3 and Step 3 uses it as `from_version`.
 
 ### Step 2: Create staging directory
 
@@ -129,6 +147,8 @@ The bootstrap zip must remain accessible to the org's all-members Google Group (
 aifs_get_permissions({"path": "/shared/bootstrap/member-bootstrap.zip", "include_inherited": true})
 ```
 
+If the listing says `visible: false` (core 4.3.0; or an older adapter returned an empty list), the all-members check can't be made: say "I can't see the zip's sharing; check that the all-members group can read it" and don't propose a share. Continue to Step 8.
+
 If `<org-config>.remote_filesystem.connection.all_members_group` is NOT in the recipients list with at least `reader` (directly or inherited):
 
 - For backends that support it via API (gdrive, onedrive): follow `/agent-index-core/internal/permission-changes.md` with one change, the admin confirming:
@@ -181,6 +201,7 @@ Surface to the admin:
 
 ## What this does NOT do
 
+- **Writes only two local files outside staging,** and only in Step 1.1 on a publish: the admin's `agent-index.json` `version` and `member-index.json` `core_version_before_sync`.
 - **Does not modify `org-config.json`.** Callers that need to update org-config (e.g. `edit-org` updating `all_members_group`) do that themselves before calling this subroutine.
 - **Does not write a CHANGELOG entry.** That's `publish-updates`' job. This subroutine just produces the zip.
 - **Does not redistribute to existing members directly.** Members pick up the new zip via `apply-updates`'s `adapter-bundle-update` flow (when the adapter version changed) or by re-running the bootstrap (less common). The zip's existence at remote is sufficient.
@@ -189,3 +210,4 @@ Surface to the admin:
 ## History
 
 - core 3.5.0: Extracted into a shared subroutine. Previously inlined in `edit-org` Step 5 and referenced (without details) from `create-org` Step 12.
+- core 4.3.0: Step 1.1 version stamp (`<publish-version>`, finding 104); Step 7 reports a sharing listing it can't see instead of proposing a share.
