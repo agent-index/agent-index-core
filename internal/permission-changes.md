@@ -4,7 +4,7 @@
 **Normative model:** `agent-index-core/runtime-reference.md` § "Permission changes: list, confirm, apply, verify"
 **Used by:** every agent-index workflow that grants, removes or transfers access:
 - core: `invite-member`, `remove-member`, `publish-updates` (6e), `apply-updates` (Migration 4), `create-org`, `templates/regenerate-bootstrap`
-- marketplace: `install-collection` (5.5), `upgrade-collection`
+- marketplace: `install-collection` (5.5), `upgrade-collection`, `uninstall-collection`
 - every collection task that shares content
 
 This is the **only** place `aifs_share`, `aifs_unshare` and `aifs_transfer_ownership` are called. A
@@ -98,6 +98,24 @@ If a read fails with `ACCESS_DENIED` or `PATH_NOT_FOUND`, stop and tell the pers
 Don't guess at current access. (On onedrive a `PATH_NOT_FOUND` on a bare `id:{itemId}` for an org
 item is an addressing error, not a missing item: the caller re-addresses it by path or as
 `id:{driveId}:{itemId}`; runtime-reference.md § "Addressing: Owned Content and Sharing".)
+
+Pass each result as returned, under `current[resource]` (core 4.3.0; the listing shape is
+runtime-reference.md § "Adapter Operations Contract", permission listing version 2):
+
+- **Can't see the sharing.** A listing with `visible: false` (or, from an older adapter, an empty
+  list) means you can't see the item's sharing: carry on, and the table shows "can't see" for it.
+  Never read it as "no one has access", and never read `partial_permissions` as the list.
+- **The parent folder, when an entry is `inherited: null`.** When an entry for a change's recipient
+  has `inherited: null` and isn't a `site_group`, also list the resource's parent folder and pass it
+  as `current_parent[resource]`. A path resource's parent is its `dirname`; an `id:` resource's comes
+  from the listing's `parent`: list `id:{parent.id}` on Google Drive and `id:{parent.drive_id}:{parent.id}`
+  on OneDrive. A parent you can't list (or can't see) is passed as it came back, or left out; the
+  script then can't tell how that access is set and doesn't propose removing it. With no `parent` in
+  the listing (an older adapter, or a drive root) the script falls back to proposing an `unshare` of
+  such an entry, as in core 4.2.0.
+- **Transient errors.** A `BACKEND_ERROR` with a `reason` (a rate limit or quota) is not a refusal:
+  wait a few seconds and read once more. If it fails again, stop and say "I couldn't check {item}'s
+  sharing just now ({reason}); run again to re-check."
 
 ## Step 3: Plan
 
@@ -197,12 +215,21 @@ Never route around this with any other mechanism.
 ## Step 7: Verify
 
 1. Re-read `aifs_get_permissions` for every resource touched. For a folder grant that children
-   should inherit, also re-read one child and confirm the grant shows as inherited.
+   should inherit, also re-read one child and confirm the grant shows as inherited. For an `unshare`
+   row whose recipient still has an `inherited: null` entry that isn't a `site_group`, also re-read
+   the parent folder as in Step 2 and pass it as `post_parent[resource]`. A transient
+   `BACKEND_ERROR` with a `reason` is retried once after a few seconds; if it fails again, pass
+   `{error: {code, reason}}` as that resource's post state (the row becomes `verify_mismatch` "I
+   couldn't check {item}'s sharing just now ({reason}); run again to re-check").
 2. Run `permission-changes.js verify` with the plan output, the confirmation, the apply results and
-   the re-read state.
+   the re-read state (`post`, and `post_parent` when read).
 3. If `needs_recheck` is true (Drive can take a few seconds to show a change), wait and re-read
    again, up to 3 times at about 2 s, 4 s and 8 s, re-running `verify` each time. Whatever is still
    `verify_mismatch` after that stays `verify_mismatch`.
+   A `verify_mismatch` with `not_visible` (the re-read listing says `visible: false`, or an older
+   adapter returned an empty list) is reported as "not confirmed: I can't see this item's sharing",
+   and isn't re-checked: re-reading won't make the sharing visible. It is never reported as applied
+   or removed.
    A share also counts as applied when the re-read shows the person's access only as inherited, if
    an earlier row of the same run gave them at least that role on a parent folder, that row was
    applied, and the run removes none of their access. Google Drive folds a child folder's grant into
@@ -247,7 +274,7 @@ Return `{run_result, rows}` (each row with its final `state`):
 | `skipped_noop` | Already in effect | **Yes** |
 | `declined` | Not confirmed | No |
 | `failed` | The backend refused. `reason_text` says why in plain words | No |
-| `verify_mismatch` | Reported done but not visible on the backend | No |
+| `verify_mismatch` | Reported done but not visible on the backend (with `not_visible`: the item's sharing can't be seen, so the change couldn't be checked) | No |
 | `not_attempted` | `all_or_nothing` stopped earlier | No |
 | `unsupported` | Not available on this backend (e.g. transfer on onedrive or a Shared Drive) | No |
 | `awaiting_recipient` | Transfer requested; the new owner has to accept in Google Drive | No (the caller records it as pending) |

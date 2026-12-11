@@ -85,6 +85,7 @@ permissions = aifs_get_permissions("/CLAUDE.md", include_inherited=true)
 
 Look for an entry whose `subject` equals the configured `all_members_group` address.
 
+- **Can't see the sharing (core 4.3.0):** a result with `visible: false` (listing version 2), or an empty `permissions` list from an older adapter, isn't a missing grant. Report "can't check /CLAUDE.md: its sharing isn't visible to you" and don't record a WARN for the group. The same rule applies to every `aifs_get_permissions` probe in this task (Step 5.5 too), and `partial_permissions` is never read as the list.
 - **Found:** OK. Group is configured and Drive recognizes it as a permission subject. Record the role (should be reader).
 - **Not found:** WARN. The group address is set in org-config but Drive doesn't show a corresponding share on `/CLAUDE.md`. Either (a) the group hasn't been added as a reader on the file, or (b) the group address is wrong. Surface remediation: "Verify the group exists in Workspace Admin Console (admin.google.com → Apps → Google Workspace → Groups for Business). Then ensure /CLAUDE.md and the other org-readable infrastructure files are shared with the group at reader role."
 
@@ -104,6 +105,8 @@ If it returns `ACCESS_DENIED` or `INVALID_SCOPE`: WARN. The admin doesn't have S
 
 For each `installed_collections[]` entry in org-config (core, marketplace and every installed collection), read the code folder's access: `aifs_get_permissions("/{name}", include_inherited=true)`, by plain path on every backend. If the `all_members_group` (or a broader site group) holds `writer` there, directly or inherited, record **INFO: member-writable code** for that collection. Members only need `reader`; a member could edit a capability definition every other member then runs.
 
+A code folder whose listing isn't visible (`visible: false`, or an older adapter's empty list) is reported as "can't check /{name}: its sharing isn't visible to you", never as read-only or member-writable.
+
 This check is informational. It never changes access, and the permission-changes procedure never removes access it wasn't asked to (it reports such rows as "already has writer — more than this needs").
 
 - **OneDrive explanation:** on a SharePoint site, the site's Members group is an editor of the whole document library, and the adapter deliberately never breaks inheritance (decision O5), so collection folders inherit member write. To make code read-only, a SharePoint admin restricts those folders in SharePoint (folder → Manage access → Advanced settings → Stop Inheriting Permissions, then set the members group to Read), or keeps members as site Visitors and grants write only where collections need it. Weigh that against the collections' own writable areas under `/shared/`.
@@ -117,7 +120,7 @@ Workspace Policy Verification Report — {org_name}
 Direct checks:
   ✓ all_members_group configured: {value}
   ✓ Adapter contract version: {value}
-  ✓ All-members group has access to /CLAUDE.md: {Yes / No / Not found}
+  ✓ All-members group has access to /CLAUDE.md: {Yes / No / Not found / can't check: its sharing isn't visible to you}
   ✓ Shared Drive reachable: {Yes / N/A — personal Drive / No}
   ℹ Collection code read-only for members: {Yes / member-writable: {collections} — see note}
 

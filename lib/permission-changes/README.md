@@ -26,8 +26,8 @@ Exit codes: `0` ok; `2` invalid input or usage. On exit 2, stdout carries only
 
 | Command | Input | Output |
 |---|---|---|
-| `plan` | `{calling_task, purpose, confirmer: admin\|owner\|collection_admin, mode?: independent\|all_or_nothing, changes[], current: {resource → {permissions[], owner?, location?}}, org: {backend, all_members_group, member_identities[]}}` | `{rows[], nothing_to_change, standard_rows[], high_impact_rows[], consequence_lines[], table_markdown, confirmation_prompt}` |
-| `verify` | `{plan: <plan output>, confirmation: {standard: all\|none, declined_rows[], high_impact_confirmed[]}, apply_results: {row → {ok:true, result} \| {ok:false, error:{code,message}}}, post: {resource → {permissions[], owner?}}}` | `{run_result: complete\|partial\|none, rows[] (with final state), needs_recheck, revert_offer, summary_lines[]}` |
+| `plan` | `{calling_task, purpose, confirmer: admin\|owner\|collection_admin, mode?: independent\|all_or_nothing, changes[], current: {resource → listing (+ owner?, location?)}, current_parent?: {resource → listing of its parent folder}, org: {backend, all_members_group, member_identities[]}}` | `{rows[], nothing_to_change, standard_rows[], high_impact_rows[], consequence_lines[], table_markdown, confirmation_prompt}` |
+| `verify` | `{plan: <plan output>, confirmation: {standard: all\|none, declined_rows[], high_impact_confirmed[]}, apply_results: {row → {ok:true, result} \| {ok:false, error:{code,message}}}, post: {resource → listing (+ owner?) \| {error}}, post_parent?: {resource → listing of its parent folder}}` | `{run_result: complete\|partial\|none, rows[] (with final state), needs_recheck, revert_offer, summary_lines[]}` |
 | `record` | `{run: {calling_task, purpose, confirmer_role, backend, rows, run_result, confirmation_text?, per_row_confirmations?, ts?, run_id?}}` | `{line}`: one JSONL line for `members/{hash}/state/permission-changes.jsonl` |
 
 A change is `{op: share|unshare|transfer_ownership, resource: id:{itemId}|/abs/path, resource_label?, is_folder?, recipient, role (share only: reader|commenter|writer), inherit? (share only), reason? (defaults to the run's `purpose`), source}`.
@@ -38,6 +38,18 @@ A change is `{op: share|unshare|transfer_ownership, resource: id:{itemId}|/abs/p
 `current_state`. **There is no value for content the agent read**, so such a change can't be
 proposed. `location` (`my_drive` | `shared_drive`) on a `current` entry tells `plan` whether a
 gdrive ownership transfer is possible.
+
+## Listings and visibility (core 4.3.0)
+
+A listing is what `aifs_get_permissions` returned for the resource: `{listing_version: 2, visible, permissions[], parent, …}` from gdrive 2.13.0 / onedrive 2.9.0, `{permissions[]}` from an older adapter, or a bare array. `partial_permissions` is never read as the list.
+
+- **Visibility.** `visible: false` is **hidden**; an older adapter's empty list is **unknown** (an editor always sees at least one entry, so it most likely means "can't see", never "no grants"). For such a resource `plan` proposes every share and unshare row as asked (never a no-op), with `before: "unknown"`, `current_unknown: true`, "can't see" in the table's Now column and the consequence line "I can't see who has access to {item} now, so this may already be in effect." `verify` reports a row whose post listing is hidden or unknown as `verify_mismatch` with `not_visible: true` ("Not confirmed: I can't see {item}'s sharing, so I couldn't check the change."); `needs_recheck` counts only mismatches **without** `not_visible`, and `record` keeps the flag. A `visible: true` listing with no entries is read as it is.
+- **Transient listing errors.** A post entry `{error: {code: "BACKEND_ERROR", reason}}` (a rate limit or quota after the procedure's one retry) is `verify_mismatch` "I couldn't check {item}'s sharing just now ({reason}); run again to re-check", which a later run re-checks.
+- **`inherited`** (exported `inheritance(entry, parentListing)`): `true`, or absent/null with an `inherited_from` → inherited; `false`, or the key absent (older adapter) → direct; `null` → compared with the parent folder's listing: a `site_group` entry (SharePoint site membership) is always unknown; with no visible parent listing, unknown; else inherited when the parent has an entry for the same subject at an equal or higher role, direct otherwise. `explicitGrant(perms, subject, parentListing)` is the first direct entry. Part B's member-space move uses the same two functions.
+- **Unshare.** No direct entry and the recipient's best access is unknown → no-op "I can't tell whether this access is set on the item or inherited, so it can't be removed here". Fallback when the parent can't be addressed at all (an `id:` resource whose listing has no `parent`, or a drive root): an `inherited: null` entry that isn't a `site_group` is proposed (`parent_fallback: true`), as in 4.2.0; a backend refusal comes back as `failed`. Verify: `applied` only when no entry for the recipient is direct; an unknown one left over is `verify_mismatch` ("I can't confirm it's removed").
+- **Share verify.** `applied` when the recipient has an entry that isn't inherited (direct or unknown) at the requested role or higher; an older adapter's `inherited_from` still reads as inherited (finding 93's earlier-row rule unchanged).
+
+Part B (core 4.3.0, MV2) adds the outside-org opt-in fields (`opt_in`, `opt_in_if_outside_org`) on top of this.
 
 ## Final states
 
@@ -58,6 +70,6 @@ tenant first (findings 72, 75).
 
 ## Tests
 
-`node --test lib/permission-changes/permission-changes.test.js` runs Phase U of `retire-permission-helper-test-plan.md`.
+`node --test lib/permission-changes/permission-changes.test.js` runs Phase U of `retire-permission-helper-test-plan.md` and the core 4.3.0 listing cases P-U1 to P-U21.
 
 <!-- AIFS:FILE-END -->

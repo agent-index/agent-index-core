@@ -99,7 +99,13 @@ Order:
 2. Inherited grants second, with the inheritance source path shown.
 3. Group addresses after individual emails within each tier.
 
-If the result has 0 permissions: surface "No explicit or inherited permissions found on `{path}`. The path may not exist, or you may have read access without explicit grants (uncommon). Try `aifs_exists` to confirm the path."
+**Reading the listing (core 4.3.0; gdrive 2.13.0 / onedrive 2.9.0 return listing version 2, runtime-reference.md § "Adapter Operations Contract"):**
+
+- **Can't see the sharing.** If the result has `visible: false`, or it comes from an older adapter (no `visible` key) with an empty `permissions` list, don't list anything and don't say nobody has access. Surface the result's `message` when it has one, else: "I can't see who has access to `{path}`; only people who can edit it can see its sharing. That doesn't mean nobody has access." Never show `partial_permissions` as the list.
+- **Visible, no entries** (`visible: true`, empty `permissions`): "No one has explicit or inherited access to `{path}` that I can see."
+- **Explicit or inherited.** An entry is inherited when `inherited` is `true` or `inherited_from` is set (show the source); explicit when `inherited` is `false`, or the key is absent and there is no `inherited_from` (an older adapter). `inherited: null` means the backend didn't say: show it as "(direct or inherited: not reported)" in the explicit tier. A SharePoint `site_group` entry is access through site membership: show it as "(site group)".
+- **Backend roles.** When an entry's `backend_role` differs from its agent-index `role`, show the adapter's `backend_role_name` next to the role, e.g. a direct `fileOrganizer` grant on a Shared Drive folder: `writer (Content manager)`. An entry with `inherited_via: "shared_drive"` (access through Shared Drive membership) shows as `writer (Shared Drive: Content manager)`. The display names come from the adapter; don't map them here.
+- **Listed twice.** A person with access from two sources (an inherited reader grant and a direct writer grant) appears once per source, as intended. When that happens, add one line after the list: "{name} appears twice: access set on this item and access inherited from {source}."
 
 If the call returns `ACCESS_DENIED`: surface "I can't see permissions on `{path}` — your access doesn't include permission inspection. Ask whoever owns this resource."
 
@@ -122,6 +128,7 @@ If the call returns `PATH_NOT_FOUND`: surface "No resource exists at `{path}`. D
 
 ### Edge Cases
 
+- **A read-only member.** Backends show an item's sharing only to people who can edit it, so a member with read access gets `visible: false` (or, from an older adapter, an empty list). That is the "can't see" message in Step 4, never "no permissions".
 - **Permissions list is paginated.** `aifs_get_permissions` handles pagination internally — the result the task receives is the full list.
 - **An email isn't in the members registry.** Could be an external collaborator, a removed member with stale grants, or a typo. Show the bare email; member can investigate.
 - **Inherited grants when called on the root path `/`.** The root has no parent; all grants are explicit by definition. Still works — `inherited_from: null` for everything.
