@@ -124,6 +124,7 @@ The general pattern: all task and skill definitions live at `/{collection}/api/{
 | `@ai:install-collection` | install-collection task |
 | `@ai:download-collection` | download-collection task |
 | `@ai:download-and-install-collection` | download-and-install-collection task |
+| `@ai:uninstall-collection` or "uninstall a collection", "remove a collection from the org" | uninstall-collection task (admin only, marketplace 2.24.0+) |
 
 ### Catch-all: any other `@ai:{name}` alias
 

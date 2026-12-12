@@ -156,8 +156,9 @@ An org may run **unreleased** code for testing by naming a distribution channel.
   - Every clone run records its decisions in `<install_root>/.agent-index/clone-resolution.json`.
 - **Persistence (MUST):** every task that builds a clone manifest passes the org's channel (`templates/clone-script-generator.md`). publish-updates refuses to publish clones refreshed for a different channel than org-config names. No task may refresh a channel org's clones to released code except by the admin clearing the channel. `publish-updates --check-upstream` (the legacy GitHub-ZIP refresh) is refused on channel orgs.
 - **Change detection:** on a channel org (and on the first publish after a channel change), an artifact counts as changed when its **commit** differs from what `published-state.json` recorded, whatever the version direction. That's how successive candidates with the same version reach members. The compared identity is what's actually on the backend: core and marketplace from the clone record (synced by the same publish), collections from `installed_collections[].source_commit` (set by upgrade-collection), the adapter from the deployed bundle checksum. Production orgs keep version-based detection; every org records commits.
-- **Node.js on the admin's host** is required only for channels (`resolve-refs.js`). Without Node, the clone drivers resolve released tags with a built-in numeric sort, and refuse a channel with a clear message.
-- **Distribution:** `/shared/dist/manifest.json` (`dist-manifest/2`) records `channel`, plus `ref` and `commit` per artifact. Members' session-start banner reads the channel; `sources` serves audit and build checks.
+- **Without Node** (core 4.3.0), the clone drivers use a built-in resolver that handles release tags, channels and holds (it ignores pre-release tags). `resolve-refs.js` is used whenever Node is present.
+- **Holds (core 4.3.0, CI-037):** an infra refresh can keep core and the marketplace at the org's installed releases (`pin`), offered only by edit-org → Refresh clones; a channel branch still wins. Other refreshes carry a recorded hold forward only while it equals the org's version (`templates/clone-script-generator.md` § "Holds (core 4.3.0, CI-037)"), and publish-updates Step 0 refuses a core or marketplace clone below what the org runs, except on a channel change (publish-updates Step 0, "Version floor").
+- **Distribution:** `/shared/dist/manifest.json` (`dist-manifest/2`) records `channel`, `channel_head` and `sources`, one `{ref_type, ref, commit, version}` entry per repo. From core 4.3.0 `sources` says what the org's backend holds: core and marketplace from the clones the publish synced, collections from org-config `installed_collections[]`, the adapter as deployed (`templates/backend-distribution.md`; finding 100). Members' session-start banner reads the channel; `sources` serves audit and build checks. A publish whose only change is the channel, or a ref at the same commit, is a record-only publish: it writes `published-state.json`, the dist manifest and org-config provenance, but no update-log entry (publish-updates Step 3, "Record changes").
 - **Display:** a channel org says so. It shows a session-start banner, and the edit-org, check-updates and publish-updates headers name the channel.
 - **Catalogs and adapters** follow the same rule. A release set staged to a channel includes its catalog entries, so version-equality checks hold.
 - **Staging and promoting:** the developer `release` task's stage mode (`lib/release/release-stage.{sh,ps1}`) pushes a release set to `channel/<name>` **without tagging**. Re-staging a new candidate replaces the branch (force-with-lease). Promotion is the normal release path: merge `channel/<name>` into the default branch, then `release-push --tag-only`.
@@ -259,7 +260,7 @@ Each operation in an entry has a `type` field and type-specific fields:
 | `version` | string | The installed version |
 | `category` | string | Collection category |
 
-**`collection-remove`** — A collection was removed from the org.
+**`collection-remove`** — A collection was removed from the org. Emitted by publish-updates once after `@ai:uninstall-collection` marks the entry removed (core 4.3.0: a removed entry leaves the publish's current state, so Step 3 sees it as gone; the next publish's previous state doesn't list it either). Members' `@ai:update` takes it out of their workspace (apply-updates Phase 7: capabilities archived, not deleted).
 
 | Field | Type | Description |
 |---|---|---|
@@ -306,9 +307,9 @@ Each operation in an entry has a `type` field and type-specific fields:
 | `type` | string | `"provider-deregister"` |
 | `capability` | string | Capability type name |
 | `provider_collection` | string | Collection that was deregistered |
-| `reason` | string | `"collection-removed"` or `"manual"` |
+| `reason` | string | `"collection-removed"` (uninstall-collection, via the publish: one per capability in the entry's `deregistered_capabilities`, in the same entry as its `collection-remove`) or `"manual"` |
 | `provider_count` | integer | Total number of providers remaining for this capability type |
-| `affected_bindings` | array | List of `{ consumer_collection, binding_name }` objects for bindings that referenced this provider |
+| `affected_bindings` | array | List of `{ consumer_collection, binding_name }` objects for bindings that referenced this provider. `binding_name` is null until named bindings are implemented. |
 
 ### Member Update Cursor
 
@@ -326,7 +327,7 @@ When `last_applied_update` is null or absent, the member has never applied an up
 
 ### Published State Snapshot
 
-After publishing, the admin's current org state is captured in `/shared/updates/published-state.json`. This snapshot is the baseline for the next `publish-updates` run — the task diffs current state against this snapshot to determine what changed.
+After publishing, the admin's current org state is captured in `/shared/updates/published-state.json`. This snapshot is the baseline for the next `publish-updates` run — the task diffs current state against this snapshot to determine what changed. From core 4.3.0 an `installed_collections[]` entry with `status: "removed"` is left out of the snapshot and of its `commits` map, so the publish after `@ai:uninstall-collection` emits the `collection-remove`.
 
 ### Latest Pointer
 
@@ -344,7 +345,7 @@ A lightweight file at `/shared/updates/latest.json` contains only the latest ent
 When a member has multiple pending entries, they are merged into a single net update plan before execution. The merge rules:
 
 - For singleton targets (core, marketplace, CLAUDE.md, adapter bundle): the latest operation supersedes all earlier ones
-- For collections: later operations supersede earlier ones for the same collection. Install-then-remove cancels out. Install-then-update becomes install-at-latest. Update-then-remove becomes remove.
+- For collections: later operations supersede earlier ones for the same collection. Install-then-remove cancels out. Install-then-update becomes install-at-latest. Update-then-remove becomes remove. Remove-then-install (an uninstalled collection brought back, core 4.3.0) drops the removal: an update for a member who still has capabilities from it, else the install.
 - The `from_version` in merged operations is always recalculated from the member's actual current installed version, not from the operation's original `from_version`
 - The cursor advances to the last processed entry ID regardless of which individual operations were applied or declined
 
