@@ -113,6 +113,8 @@ Before computing the diff, walk the admin's local `agent-index-core/` and `agent
 
 **Step 0 MUST compute and compare file-level SHA-256 hashes on every run — never conclude "already synced" from a version match (pubstep0versionmatch, C.1.4.0).** A source file can be hand-edited without any version bump; a version-equality check misses it entirely — this is the publish-side sibling of `d1rv` ("staleness keyed off version alone; content changed without a bump is invisible"), and a file edited without a bump would then silently never publish. Always do the content-based walk defined below (hash each in-scope source file, compare to the remote bytes, upload what differs). Do **not** substitute "versions match remote and I didn't edit source this session" for the walk. To keep the walk feasible in the tool window — the reason agents were tempted to shortcut it — use the batch stat/write op (`aifs_write_batch`, gdrive adapter 2.9.0+ / onedrive 2.x+; bug `bulkuploadserial`) so hundreds of files reconcile in one process instead of timing out. Optional exact fast-path: since the admin publishes from git clones, compare the git-blob SHAs the admin already has (`git cat-file`) instead of re-hashing every file live. Either way the comparison is content-based, never version-based.
 
+**Version floor: never publish an older core or marketplace (core 4.3.0).** Before walking or uploading anything, compare the local clone's `agent-index-core/collection.json` `version` with org-config `agent_index_version` (read as Step 0g does), and the local clone's `agent-index-marketplace/collection.json` `version` with the `agent-index-marketplace` entry's `version` in org-config `installed_collections[]` (versions compared numerically, one component at a time). If a clone is **lower** than what the org runs, refuse to sync it and stop: "Your local {core|marketplace} clone is at {clone version}, below what your org runs ({org version}). I won't publish an older version. Refresh your clones (edit-org → Refresh clones) and publish again." Nothing is uploaded. Equal or higher → continue as below (on a channel org the channel head may carry the same version; equal is allowed). **Except on a channel change:** when org-config `distribution_channel` differs from `published-state.json` `distribution_channel` (absent, or no `published-state.json`, read as null), a lower clone is the intended move (edit-org Step 5.7; Step 3's channel rule): say "{core|marketplace} moves from {org version} to {clone version} with the channel change." and continue. This catches a clone left behind by a stale hold or an old clone manifest re-run after the org moved on (`templates/clone-script-generator.md` § "Holds (core 4.3.0, CI-037)").
+
 **Pre-publish version-mismatch guard (M3, core 3.22.4 / C.1.3.4).** Before uploading anything, cross-check that the pieces about to be published are version-consistent, and surface any drift for the admin to resolve up front rather than discover mid-publish: (a) the local `agent-index-core/collection.json` `version` and the version the core CHANGELOG's top entry claims (the entry's date may be the `<RELEASE_DATE>` placeholder on a channel org — channel code is unreleased and the date is stamped at release; that's expected, not drift, so don't report it — `channeldateplaceholder`, finding 29); (b) the deployed adapter (`mcp-servers/filesystem/adapter.json` `version`) against the adapter version the core release notes pair with — if core's notes say "pairs with onedrive adapter X.Y.Z" and the deployed bundle is behind, flag it ("deploy the adapter via `@ai:edit-org` first, then publish, or the baseline records the older adapter"); (c) each installed collection's local `collection.json` `version` against its `api/*-manifest.json` `collection_version` (restamp drift). Report drift as a checklist with the resolving action; proceed only on the admin's confirmation. This makes the adapter/core mismatch the ms_install_10 publish caught *by hand* an explicit gate.
 
 **Adapter requirement: a hard stop (core 4.2.0, CI-025).** Separately from the checklist above, read `requires_adapter` from the local `agent-index-core/collection.json` and from every collection this publish carries (its `collection.json`): `{"gdrive": "X.Y.Z", "onedrive": "X.Y.Z"}`. Compare the entry for this org's backend with the **deployed** adapter (`mcp-servers/filesystem/adapter.json` `version`). If the deployed adapter is older, **stop before uploading anything**: "Core {version} (or {collection} {version}) needs filesystem adapter {required} or later; this org has {deployed}. Deploy it first with '@ai:edit-org' → Update adapter bundle, then publish again." No override: content that addresses org files by plain path must never reach members ahead of the adapter that resolves it. When the requirement is met, Step 5 copies `requires_adapter` onto the `core-update`, `claude-md-update` and `collection-update` operations it writes for that content, so apply-updates (Phase 0a) can hold them back for a member whose own adapter is still older.
@@ -201,14 +203,14 @@ Walk the file paths from Step 0's `upload` + `delete` sets. For each path, apply
 
 | File path matches | Prereq triggered | CHANGELOG entry implication |
 |---|---|---|
-| `mcp-servers/filesystem/aifs-exec.bundle.js` | Bootstrap regen REQUIRED | `adapter-bundle-update` (from→target version from `mcp-servers/filesystem/adapter.json`) |
-| `mcp-servers/filesystem/aifs-exec.sh` | Bootstrap regen REQUIRED | (folded into adapter-bundle-update if bundle.js also changed; otherwise standalone adapter-bundle-update) |
+| `mcp-servers/filesystem/aifs-exec.bundle.js` | Bootstrap regen (rebuilt only if its content differs) | `adapter-bundle-update` (from→target version from `mcp-servers/filesystem/adapter.json`) |
+| `mcp-servers/filesystem/aifs-exec.sh` | Bootstrap regen (rebuilt only if its content differs) | (folded into adapter-bundle-update if bundle.js also changed; otherwise standalone adapter-bundle-update) |
 | `mcp-servers/filesystem/adapter.json` | (no prereq) | (folded into adapter-bundle-update if bundle.js also changed) |
-| `CLAUDE.md` (root) | Bootstrap regen REQUIRED (canonical CLAUDE.md ships in bootstrap) | `claude-md-update` |
+| `CLAUDE.md` (root) | Bootstrap regen (rebuilt only if its content differs) (canonical CLAUDE.md ships in bootstrap) | `claude-md-update` |
 | `agent-index-core/.claude/CLAUDE.md.template` | **`render_root_claude_md`** — re-render the root `/CLAUDE.md` from the new template (Step 0c), which then triggers the `CLAUDE.md (root)` row above (bootstrap regen + `claude-md-update`). Without this, a template change never reaches an *updated* org — bug `claudemdnorender` | `claude-md-update` (via the re-render) |
-| `members-registry.json` (root) | Bootstrap regen REQUIRED (members-registry ships as bootstrap seed) | `members-registry-update` (new entry type as of 3.5.0 — `update-log.json` consumers must tolerate unknown entry types) |
-| `org-config.json` → `remote_filesystem.connection.all_members_group` change | Bootstrap regen REQUIRED (controls bootstrap zip share recipients) | `org-config-update` with `changes: ["all_members_group"]` |
-| `org-config.json` → `paths.bootstrap_zip_path` change | Bootstrap regen REQUIRED (location changed) | `org-config-update` |
+| `members-registry.json` (root) | Bootstrap regen (rebuilt only if its content differs) (members-registry ships as bootstrap seed) | `members-registry-update` (new entry type as of 3.5.0 — `update-log.json` consumers must tolerate unknown entry types) |
+| `org-config.json` → `remote_filesystem.connection.all_members_group` change | Bootstrap regen (rebuilt only if its content differs) (controls bootstrap zip share recipients) | `org-config-update` with `changes: ["all_members_group"]` |
+| `org-config.json` → `paths.bootstrap_zip_path` change | Bootstrap regen (rebuilt only if its content differs) (location changed) | `org-config-update` |
 | `org-config.json` → other fields (`org_name`, `admins[]`, `org_roles[]`, etc.) | NO bootstrap regen | `org-config-update` with the changed fields listed |
 | `agent-index.json` change | NO bootstrap regen (Step 0 already synced it; bootstrap reads from local at next regen anyway) | (folded into `core-update` if version field changed) |
 | `agent-index-core/collection.json` version field changed | NO bootstrap regen | `core-update` |
@@ -220,7 +222,7 @@ Walk the file paths from Step 0's `upload` + `delete` sets. For each path, apply
 - **Template vs root CLAUDE.md.** Render the current local `agent-index-core/.claude/CLAUDE.md.template` in memory (the same substitution `render_root_claude_md` uses) and compare it with the remote root `/CLAUDE.md`, ignoring the preserve-marker regions. If they differ, add `render_root_claude_md`.
 - **CLAUDE.md vs last publish.** If the LF-normalized SHA-256 of the local project `CLAUDE.md` (the same source and bytes as Step 1.3) differs from `published-state.json` `claude_md_hash`, add `bootstrap_regen` and a `claude-md-update`.
 - **Adapter vs last publish.** If the local `mcp-servers/filesystem/adapter.json` `exec_bundle_checksum` differs from `published-state.json` `commits.adapter.checksum`, add `bootstrap_regen` and an `adapter-bundle-update`. If the snapshot has no `commits.adapter` (written before core 3.32.0), skip this check; Step 3's comparison handles it.
-- **Bootstrap zip vs last publish (bug `20260803-8d20ea22-230939-a1f3`).** Compute the bootstrap content hash for the current inputs exactly as `templates/regenerate-bootstrap.md` Steps 1–5 do (assemble the layout and build the `.plugin` in a `mktemp -d` dir, then the Step 5 content hash — the sorted `path<TAB>sha256` lines of the input files, the `.plugin` archive's inner files included and the archive itself excluded, finding 91), with the local `agent-index.json` as it will be after Step 0c's `org_config_id` re-stamp (current `aifs_stat("/org-config.json")` id; compute in memory, don't write). Upload nothing. If it differs from `published-state.json` `bootstrap_content_hash`, or that field is absent, add `bootstrap_regen` (the first publish after 4.0.1 regenerates once, because older hashes were computed differently) — even when Step 0 uploaded nothing. A zip built by an older core (e.g. no `org_config_id`, stale CLAUDE.md) is then repaired on the next publish instead of never.
+- **Bootstrap zip vs last publish (bug `20260803-8d20ea22-230939-a1f3`).** Compute the bootstrap content hash for the current inputs exactly as `templates/regenerate-bootstrap.md` Steps 1–5 do (assemble the layout and build the `.plugin` in a `mktemp -d` dir, then the Step 5 content hash — the sorted `path<TAB>sha256` lines of the input files, the `.plugin` archive's inner files included and the archive itself excluded, finding 91), with the local `agent-index.json` as it will be after Step 0c's `org_config_id` re-stamp (current `aifs_stat("/org-config.json")` id) **and the version stamp** (`version` = the core version this publish records, as Step 0c defines it, unless that is lower than the local `version`: regenerate-bootstrap Step 1.1 never lowers it) — compute in memory, don't write. A publish whose only change is the core version therefore rebuilds the zip, so the zip carries the new version. Upload nothing. If it differs from `published-state.json` `bootstrap_content_hash`, or that field is absent, add `bootstrap_regen` (the first publish after 4.0.1 regenerates once, because older hashes were computed differently) — even when Step 0 uploaded nothing. A zip built by an older core (e.g. no `org_config_id`, stale CLAUDE.md) is then repaired on the next publish instead of never.
 (No `published-state.json` yet — an org's first publish — means the CLAUDE.md, template and bootstrap checks count as changed.)
 
 Aggregate the results:
@@ -234,7 +236,7 @@ Surface the aggregated picture to the admin:
 Detected from your diff:
 
   Prerequisites:
-    ✓ Bootstrap zip regeneration required
+    ✓ Bootstrap zip: inputs changed; rebuilt only if its content differs (checked before upload)
       Triggered by: mcp-servers/filesystem/aifs-exec.bundle.js (sha A → sha B)
       Triggered by: CLAUDE.md (sha C → sha D)
 
@@ -245,6 +247,8 @@ Detected from your diff:
 
 Run prerequisites and proceed to publish? [Y/N]
 ```
+
+The bootstrap line never says "required" (core 4.3.0, CI-035 F-10): Step 0c passes `<allow-skip>: true`, and regenerate-bootstrap compares the new content hash with `published-state.json` `bootstrap_content_hash` and keeps the existing zip when they are equal, so inputs that changed without changing the zip's content build no second zip.
 
 If no prereqs were detected and at least one CHANGELOG entry was inferred: surface only the entries section and the same Y/N prompt.
 
@@ -265,6 +269,7 @@ For each prerequisite in the aggregated set:
 - `<project_dir>`: the agent-index install directory.
 - `<source-trigger>`: a concise summary of the changes that triggered the regen, e.g. `"adapter bundle 2.2.1 → 2.2.2"` or `"CLAUDE.md and adapter bundle changed"`.
 - `<allow-skip>`: `true` (publish-updates is OK with a no-op regen if the content hash hasn't actually changed — this happens when files moved through Step 0 but ended up with the same byte-for-byte content as what's already in the deployed bootstrap).
+- `<publish-version>` (core 4.3.0, finding 104): **the core version this publish records** — the local core clone's `agent-index-core/collection.json` `version` normally; under `--no-sync`, the backend's `/agent-index-core/collection.json` `version` (Step 0 uploaded nothing, and Step 1 reads core's version from the backend; the same rule Step 0g uses for the marketplace). The stamp happens inside the procedure (its Step 1.1), after the `org_config_id` re-stamp below: it sets the admin's local `agent-index.json` `version` to this value (never lower) and records `core_version_before_sync` in the admin's `member-index.json`, so the zip and the admin's install carry the version just published.
 
 **Re-stamp `org_config_id` into the local `agent-index.json` BEFORE the subroutine assembles the zip (id-anchored bootstrap — bug `groupshareapivisibility`).** The bootstrap zip bakes in the local `agent-index.json`, and that copy must carry the current Drive id of `/org-config.json` at `remote_filesystem.connection.org_config_id` — the single seed the executor's org map starts from, so a new member's plain-path reads work with no web-UI visit (until core 4.4.0, member-bootstrap's older-adapter read of org-config also uses it). On EVERY publish that regenerates the zip: `aifs_stat("/org-config.json")` → take its Drive file id → write it into the local `agent-index.json` at `remote_filesystem.connection.org_config_id` (shell-first: compose the full JSON in memory, write with a single shell redirection to an executor-readable path, then read back and `JSON.parse` to confirm `org_config_id` is present — the Cowork-mount torn-write guard, bug `20260615-8d20ea22-localcfgtrunc`). This makes the id self-healing: even an org whose zip predates the manifest gets a correct `org_config_id` baked in on the admin's next publish. Do this before invoking `regenerate-bootstrap.md`.
 
@@ -301,7 +306,7 @@ Read and assemble the current org state — this is the "truth" that members sho
 
 1. **Infrastructure versions:** Read `collection.json` for `agent-index-core` and `agent-index-marketplace` by plain path on every backend, as item 2 does: `aifs_read("/agent-index-core/collection.json")` and `aifs_read("/agent-index-marketplace/collection.json")`. Extract `version` from each.
 
-2. **Installed collections:** Read `installed_collections` from `org-config.json`. For each, also read the collection's `collection.json` via `aifs_read("/{collection}/collection.json")`, by plain path on every backend, to get the current `version` and `api` array.
+2. **Installed collections:** Read `installed_collections` from `org-config.json`. For each entry whose `status` is not `removed` (core 4.3.0: a removed entry is left out of the current state, as Step 0g and the dist manifest already do, so Step 3 emits its `collection-remove`), also read the collection's `collection.json` via `aifs_read("/{collection}/collection.json")`, by plain path on every backend, to get the current `version` and `api` array.
 
 3. **CLAUDE.md hash:** Read `CLAUDE.md` from the local project directory. Compute SHA-256 of its content **after LF normalization** (`\r\n` and lone `\r` → `\n`) — the same bytes the bootstrap zip ships, so a member's check of the zip copy matches on a Windows admin's machine. This is used to detect changes without storing the full file.
 
@@ -393,7 +398,8 @@ For each collection in the current `installed_collections`:
 - If the collection exists in previous state and the version increased: generate a `collection-update` operation with `collection`, `from_version`, `target_version`, and `has_migration` (true if the MAJOR version changed — check whether `aifs_exists("{base}/upgrade/{from_major}.x-to-{target_major}.x")` — `{base}` is `/{collection}`, by plain path, as in Step 1 — or equivalent upgrade scripts exist)
 - If the collection exists in previous state and the API member list changed (new members added, members removed): note the changes in the operation's `api_changes` field
 - If the collection does not exist in previous state: generate a `collection-install` operation with `collection`, `version`, and `category` (from the collection's `collection.json`)
-- If a collection existed in previous state but is absent from current state: generate a `collection-remove` operation with `collection` and `last_version`
+- If a collection existed in previous state but is absent from current state: generate a `collection-remove` operation with `collection` and `last_version` (the previous state's version). An entry `@ai:uninstall-collection` marked `status: "removed"` is absent from the current state (Step 1 item 2), so this is emitted once: the next publish's previous state doesn't list it either. Only for a collection whose org-config entry has `status: "removed"` or no longer exists; a collection skipped because its `collection.json` couldn't be read (Edge Cases) is not absent: no operation, and Step 5 keeps its previous-state entry.
+- **Deregistrations with a removal (core 4.3.0).** For each `collection-remove`, if the org-config entry has `deregistered_capabilities`, add one `provider-deregister` operation per capability to the same entry: `{type: "provider-deregister", capability, provider_collection: {name}, reason: "collection-removed", provider_count: (the number of providers left for that capability in org-config capability_providers), affected_bindings: [{consumer_collection, binding_name: null}]}`, with one `affected_bindings` item per consumer that uninstall-collection recorded on the entry as `deregistered_consumers` (empty when there were none). `binding_name` is `null` because named bindings aren't implemented (`capability-provider-spec.md`; `requires[]` entries have no name). Being tied to the `collection-remove`, it is emitted exactly once too.
 
 **CLAUDE.md changes:**
 
@@ -407,7 +413,22 @@ For each collection in the current `installed_collections`:
 
 Compare `org_roles` arrays. If roles were added, removed, or had their `default_collections` modified: generate an `org-config-update` operation with a `changes` summary listing what shifted.
 
-If no operations were generated (nothing changed since last publish): **first run the Standing Reconciles (6d–6i from Step 6) — unconditional on every publish, `standingreconcileunreachable`** — then surface "Nothing has changed since the last publish on {previous snapshot_date}. No update instructions to generate.", followed by 6d's private-space report when it has anything to say. Halt.
+**Record changes (core 4.3.0; CI-031 item 2, F-16).** A changed channel or ref is a change even when no commit or version changed. Also compare, with an absent value read as null:
+- org-config `distribution_channel` with `previous_state.distribution_channel`;
+- for core and marketplace, the clone record's `ref` (`.agent-index/clone-resolution.json` `repos[<name>].ref`) with `previous_state.commits[<name>].ref`; for each collection in the current state, its org-config `source_ref` with `previous_state.commits[<name>].ref`. A ref counts only where the commit is equal (a different commit is already an operation above).
+
+Under `--no-sync`, skip the core and marketplace comparison (the clones weren't synced to the backend, so a refreshed clone's ref isn't what the org holds); compare only the channel and the collections.
+
+If any differ, this publish has **record changes**. With operations, they are simply written with them (Step 5 writes the snapshot with the new channel and refs; 6a writes the core and marketplace provenance). **With no operations, it is a record-only publish.** Ask **first**, before the Standing Reconciles: (On --dry-run, show the draft without asking, then go on as for No.)
+
+> No member-facing changes since the last publish. I'll update the org's records: {channel none → dev-2}{; {name}: now recorded as {ref} (same commit {sha7})}…. Update the records? (yes / no)
+
+- **Yes** (not on `--dry-run`): write `published-state.json` (Step 5's snapshot, including `distribution_channel` and `commits`) but **no update-log entry and no `latest.json`**; for core and marketplace whose ref changed, set their org-config `source_ref` / `source_commit` / `source_tag` / `source_ref_type` from the clone record as 6a does (one safe org-config rewrite); run Step 6.5 items 2–3 (the dist manifest's `channel`, `channel_head` and `sources`); then the Standing Reconciles (6d–6j); then Step 7 item 4 (the dist-manifest check). Say "Records updated (no new update entry): {same list}." followed by 6e's not-set-up lines and 6d's private-space report when they have anything to say, then Step 7.5, and halt.
+- **No, or `--dry-run`:** none of these record writes. The Standing Reconciles still run (they run on every publish), except that 6i compares `collections[]` only (not `channel`, `channel_head` or `sources`), and on `--dry-run` 6j reports instead of stamping. So "no" writes none of the record changes: the dist manifest's channel, channel_head and sources, published-state.json, and the core and marketplace provenance in org-config stay as they were (the standing reconciles still heal their own drift, including 6j raising an admin install that is behind the version the org already runs). Then finish as below ("Nothing has changed…").
+
+Members aren't told of a channel change by an entry (a channel-change operation is out of scope, CI-031 item 1): the dist manifest and org-config carry the channel members' banner reads (apply-updates Migration 5 mirrors it).
+
+If no operations were generated and there are no record changes (nothing changed since last publish), or the record-only publish was declined: **first run the Standing Reconciles (6d–6j from Step 6) — unconditional on every publish, `standingreconcileunreachable`** — then surface "Nothing has changed since the last publish on {previous snapshot_date}. No update instructions to generate.", followed by 6e's not-set-up lines and 6d's private-space report when they have anything to say. Then Step 7.5 (not on `--dry-run`). Halt.
 
 **On success:** Proceed to Step 4.
 
@@ -428,9 +449,15 @@ Present the computed operations to the admin:
 > - **CLAUDE.md** updated
 > - **Adapter bundle** updated from 1.0.0 to 1.1.0
 > - **Org roles** changed: added "sales-rep" role
+> - **legacy-reports** removed from the org (members' next `@ai:update` takes it out of their workspace)
+> - **brand-book** provider legacy-reports deregistered
 >
 > {If `--dry-run`}: "This is a dry run — nothing will be written."
 > {Otherwise}: "Ready to publish? Members will see these updates next time they run '@ai:update'."
+
+**Unpinned collections (core 4.3.0, C2 #9).** A `collection-update` or `collection-install` whose org-config entry has `source_ref_type: "branch_head"` (or derives to it, below) gets the suffix " — no release tag; from {source_ref} head {sha7} (unpinned)", for example "**capture** updated from 1.0.3 to 1.0.4 — no release tag; from main head 3f9c2ab (unpinned)". `{sha7}` is the first 7 characters of `source_commit`. An entry written before 4.3.0 has no `source_ref_type`; derive it, testing `source_ref` first: starts with `channel/` → `channel`; else `source_tag` present and equal to `source_ref` → `tag`; else `source_ref` matches `^v\d` → `tag`; any other `source_ref` → `branch_head`; no `source_ref` → none (sideloaded).
+
+**Removals (core 4.3.0).** A `collection-remove` reads "**{name}** removed from the org (members' next `@ai:update` takes it out of their workspace)", and each `provider-deregister` with it "**{capability}** provider {name} deregistered".
 
 If `--dry-run`: display the draft and halt. No writes.
 
@@ -497,6 +524,14 @@ Otherwise: take the last entry's `id`, parse as integer, increment by 1, zero-pa
       "last_version": "1.2.0"
     },
     {
+      "type": "provider-deregister",
+      "capability": "brand-book",
+      "provider_collection": "legacy-reports",
+      "reason": "collection-removed",
+      "provider_count": 0,
+      "affected_bindings": [ { "consumer_collection": "client-intelligence", "binding_name": null } ]
+    },
+    {
       "type": "claude-md-update",
       "hash": "{new SHA-256 hash}"
     },
@@ -521,9 +556,9 @@ Append the new entry to `entries` array. Write the full `update-log.json` back v
 
 **Write the state snapshot:**
 
-Write the current state object (assembled in Step 1) to `/shared/updates/published-state.json` via `aifs_write({shared}/updates/published-state.json, ...)`. This becomes the baseline for the next `publish-updates` run. **From core 3.32.0 the snapshot also records `distribution_channel` and a `commits` map** `{<name>: {ref, commit}}`, for every org, channel or not:
-- core and marketplace from `clone-resolution.json`;
-- collections from `installed_collections[].source_ref` / `source_commit`;
+Write the current state object (assembled in Step 1) to `/shared/updates/published-state.json` via `aifs_write({shared}/updates/published-state.json, ...)`. This becomes the baseline for the next `publish-updates` run. A collection Step 3 skipped because its `collection.json` couldn't be read (Edge Cases) keeps its previous-state entry, and its previous `commits` entry, so the next publish doesn't read it as removed or new. **From core 3.32.0 the snapshot also records `distribution_channel` and a `commits` map** `{<name>: {ref, commit}}`, for every org, channel or not:
+- core and marketplace from `clone-resolution.json` when Step 0 ran in this publish (it synced exactly those trees); under `--no-sync`, from their org-config entries' `source_ref` / `source_commit`;
+- collections from `installed_collections[].source_ref` / `source_commit`, for the same not-removed entries as Step 1 item 2 (core 4.3.0: a removed collection leaves `commits` too, so Step 3's channel rule and check-updates stop counting it);
 - `adapter: {ref, checksum}` from the deployed `adapter.json`. Older snapshots without `commits` are treated as "no previous commit".
 
 **Write the latest ID file:**
@@ -561,10 +596,11 @@ Read `aifs_read({org-config})`. For each operation in the new update-log entry:
 
 - **`core-update`:** Find the `installed_collections[]` entry with `name: "agent-index-core"`. Update its `version` to the operation's `target_version`. Update its `upgraded_date` to today (`YYYY-MM-DD`). If the entry doesn't exist (corrupt or hand-edited org-config), surface a notice and skip.
 - **`marketplace-update`:** Same for the `name: "agent-index-marketplace"` entry.
-- **Source provenance for core and marketplace (finding 89):** with each `core-update` / `marketplace-update`, also set the entry's `source_ref` ← `repos[<name>].ref` and `source_commit` ← `repos[<name>].commit` from `.agent-index/clone-resolution.json` (the clones Step 0 just synced) — the same fields `upgrade-collection` writes for collections, on channel and tag orgs alike. When `ref_type` is `tag`, also set `source_tag` ← the ref; otherwise leave any existing `source_tag` alone. (Without this a channel org's org-config kept the previous channel ref/commit after a publish.)
+- **Source provenance for core and marketplace (finding 89):** with each `core-update` / `marketplace-update`, and for core or marketplace whose ref is a record change (Step 3, "Record changes"), also set the entry's `source_ref` ← `repos[<name>].ref` and `source_commit` ← `repos[<name>].commit` from `.agent-index/clone-resolution.json` (the clones Step 0 just synced). Not under `--no-sync`: the clones weren't synced, so leave these fields (and `source_ref_type` / `source_tag` below) as they are. These are the same fields `upgrade-collection` writes for collections, on channel and tag orgs alike. Also set `source_ref_type` ← `repos[<name>].ref_type` (core 4.3.0: `tag`, `channel` or `branch_head`). When `ref_type` is `tag`, also set `source_tag` ← the ref; **otherwise remove `source_tag` from the entry** (core 4.3.0, C2 #4: a stale release tag is no longer kept next to a channel ref). The record-only publish (Step 3, "Record changes") writes the same four fields for core and marketplace. (Without this a channel org's org-config kept the previous channel ref/commit after a publish.)
 - **`collection-update`:** Find the `installed_collections[]` entry with `name: <operation.details.collection>`. Update `version` to `target_version`, `upgraded_date` to today.
 - **`collection-install`:** Add a new entry to `installed_collections[]` if not present: `{ name, version, installed_date: today, repo_url: <from operation>, status: "installed" }`. If an entry exists but is marked `status: "removed"`, update its `version` + `upgraded_date` and flip `status` back to `"installed"`.
-- **`collection-remove`:** Find the entry and set its `status` to `"removed"` (preserve historical record).
+- **`collection-remove`:** Find the entry and set its `status` to `"removed"` (preserve historical record). From core 4.3.0 `@ai:uninstall-collection` has already set it, so this is normally a no-op.
+- **`provider-deregister`:** no write (uninstall-collection already removed the provider from `capability_providers` in its own org-config write).
 - **Other operation types** (`claude-md-update`, `adapter-bundle-update`, `members-registry-update`, `org-config-update`): no `installed_collections[]` write.
 
 #### 6b. Top-level `agent_index_version` writeback
@@ -596,9 +632,9 @@ On admin **confirmation:** apply the backfill values together with the per-opera
 
 On admin **decline:** skip the backfill but still apply the per-operation updates from 6a/6b for the current publish. The drift state persists; next publish-updates run will surface the same prompt.
 
-#### Standing reconciles (6d–6i) — run on EVERY publish, INCLUDING an empty-diff / no-op publish (`standingreconcileunreachable`)
+#### Standing reconciles (6d–6j) — run on EVERY publish, INCLUDING an empty-diff / no-op publish (`standingreconcileunreachable`)
 
-The reconciles below (6d handshake, 6e member-read grant, 6f `resource_ids`, 6g marketplace subscriptions + provenance, 6h `org_uuid`, 6i dist-manifest currency) heal drift that has **no content diff** — a revoked/absent all-members reader grant on core/marketplace, a stale member-folder handshake, a missing `resource_ids` block. Because that drift produces no publishable operations, these reconciles **MUST NOT sit behind the empty-diff early-halt**. Whenever `publish-updates` would otherwise halt with "Nothing has changed" (Step 0b, Step 3, or the rapid-re-run edge case), **run 6d–6i FIRST, then halt.** On a normal (has-diff) publish 6d–6h run here in Step 6 in the usual order and 6i is covered by Step 6.5. All six are idempotent no-ops on a healthy org, so running them unconditionally on every invocation is cheap and safe.
+The reconciles below (6d handshake, 6e member-read grant, 6f `resource_ids`, 6g marketplace subscriptions + provenance, 6h `org_uuid`, 6i dist-manifest currency, 6j admin install version) heal drift that has **no content diff** — a revoked/absent all-members reader grant on core/marketplace, a stale member-folder handshake, a missing `resource_ids` block, an admin install left on an older core version. Because that drift produces no publishable operations, these reconciles **MUST NOT sit behind the empty-diff early-halt**. Whenever `publish-updates` would otherwise halt with "Nothing has changed" (Step 0b, Step 3, or the rapid-re-run edge case), **run 6d–6j FIRST, then halt.** On a normal (has-diff) publish 6d–6h and 6j run here in Step 6 in the usual order and 6i is covered by Step 6.5. All seven are idempotent no-ops on a healthy org, so running them unconditionally on every invocation is cheap and safe.
 
 (Fixes `standingreconcileunreachable`: a no-op publish previously exited at Step 0b/Step 3 before ever reaching Step 6, so a missing member-read grant — exactly the state 6e is designed to heal — was never auto-fixed. That made the C.1.4.4 `memberreadgrantnotauto` hardening inert in its target case, since an org whose only problem is a missing grant has nothing else to publish.)
 
@@ -650,7 +686,7 @@ Write the updated `org-config.json` back via `aifs_write({org-config}, ...)`. Id
 
 Ensure the all-members group can read the two infrastructure roots members need — `/agent-index-core/` and `/agent-index-marketplace/` — so a non-drive-member's `member-bootstrap` can read core + marketplace capability definitions (without these, member-bootstrap can't reach core: resolving an address is not the same as having *permission* to read it). create-org (3.24.0+) grants these at install; this standing check **back-fills orgs created before that**.
 
-**Extended in C.1.5.0 (`collreadgrantmissing`) to cover every installed collection code dir, not just the two infrastructure roots.** The same member-read requirement applies to each installed collection: a non-drive-member reads a collection's capabilities only if the all-members group holds reader on its code dir (`/{name}`). install-collection grants this at install, but a collection installed before that step existed (e.g. `client-intelligence`), or whose grant was declined or failed at install (install-collection does NOT roll back on that; it records `member_read_grant: "pending"`), is left structurally unreadable with no other self-heal. So 6e now reconciles the all-members reader grant on **`/agent-index-core/`, `/agent-index-marketplace/`, AND every `org-config.json` `installed_collections[]` entry's code dir `/{name}`** (skip any entry with `status: "removed"`). Collect every root whose `all@` reader grant is absent.
+**Extended in C.1.5.0 (`collreadgrantmissing`) to cover every installed collection code dir, not just the two infrastructure roots.** The same member-read requirement applies to each installed collection: a non-drive-member reads a collection's capabilities only if the all-members group holds reader on its code dir (`/{name}`). install-collection grants this at install, but a collection installed before that step existed (e.g. `client-intelligence`), or whose grant was declined or failed at install (install-collection does NOT roll back on that; it records `member_read_grant: "pending"`), is left structurally unreadable with no other self-heal. So 6e now reconciles the all-members reader grant on **`/agent-index-core/`, `/agent-index-marketplace/`, AND every `org-config.json` `installed_collections[]` entry's code dir `/{name}`**. Skip entries with `status: "removed"`, and entries with `status: "downloaded"` (core 4.3.0, finding 101: not set up yet; install-collection Step 5.5 grants the reader when it finishes). Name each skipped downloaded collection in the publish report: "{name} is downloaded but not set up yet, so members weren't given access. Run `@ai:install-collection {name}` to finish." Step 7's confirmation lists these lines (and the "Nothing has changed" and record-only endings in Step 3). Collect every root whose `all@` reader grant is absent.
 
 **Also `/shared` (core 4.0.1, bug `20260803-8d20ea22-231012-b7c2`).** The all-members group's direct reader grant on `/shared` is what lets members enumerate the shared tree and read `/shared/dist/` and `/shared/bootstrap/`. create-org grants it, but an org created before that step, whose members relied on per-member reader shares that invite-member no longer issues (`catbredundant`), has no other path back. Check it like the roots above, by the plain path `/shared`. Same behaviour: already a reader → silent no-op; missing → one more `share` row in the table below (`resource_label` "shared folder", `reason` "Members need read to enumerate /shared and read /shared/dist and /shared/bootstrap").
 
@@ -712,7 +748,17 @@ If org-config has no `org_uuid`: generate a random UUID v4 (lowercase, e.g. from
 
 `upgrade-collection` records its update-log entry and `published-state.json` itself (its Step 10), so the publish that follows has an empty diff and used to halt before Step 6.5, the only step that rewrites `/shared/dist/manifest.json`. The manifest then kept the old collection versions although upgrade-collection tells the admin it updates "after your next `@ai:publish-updates`".
 
-On an empty-diff publish (only there; a has-diff publish runs Step 6.5): read `{shared}/dist/manifest.json` and compare its `collections[]` with org-config `installed_collections[]` (`status: "installed"`, name and `version`). If they match, this is a silent no-op. If not, run Step 6.5 items 2–3 now: rewrite the manifest with `collections[]` from org-config, keeping `org_release_tag` (= the core version already published) and the directory-artifact SHAs (recompute them per item 1 only if the listings clone changed), then the round-trip self-check. Say one line: "Refreshed `/shared/dist/manifest.json`: {name} {old} → {new}, …". This writes no update-log entry.
+On an empty-diff publish (only there; a has-diff publish runs Step 6.5): read `{shared}/dist/manifest.json` and compare:
+- its `collections[]` with org-config `installed_collections[]` (`status: "installed"`, name and `version`);
+- **(core 4.3.0, CI-031 item 2)** its `channel` with org-config `distribution_channel`, its `channel_head` with the rule in Step 6.5 item 2, and its `sources` with the rule in Step 6.5 item 2 (what the org's backend holds). Skip these three when this publish had record changes that the admin declined, or on `--dry-run`: then compare `collections[]` only, as in core 4.2.0, so "no" to the record-only question leaves the manifest as it was.
+
+If they match, this is a silent no-op. If not, run Step 6.5 items 2–3 now: rewrite the manifest with `collections[]` from org-config and `channel` / `channel_head` / `sources` by item 2's rule (when the comparison above skipped those three, keep the manifest's current values), keeping `org_release_tag` (= the core version already published) and the directory-artifact SHAs (recompute them per item 1 only if the listings clone changed), then the round-trip self-check. Say one line naming what changed, for example: "Refreshed `/shared/dist/manifest.json`: channel none → dev-2; projects 4.5.0 → 4.5.1." This writes no update-log entry. (On `--dry-run`, say what would be refreshed and write nothing.)
+
+#### 6j. Admin install version (core 4.3.0, finding 104)
+
+After 6b (or, on an empty-diff or record-only publish, with the other standing reconciles): `V` = org-config `agent_index_version` as written by this publish (Step 0c's "core version this publish records" whenever this publish carried a `core-update`). Apply `templates/regenerate-bootstrap.md` Step 1.1 items 2–5 with that `V`: never lower the admin's local `agent-index.json` `version`; when raising it, first record `core_version_before_sync` in the admin's own `members/{member_hash}/member-index.json` if that file exists and has none; write `version` (shell-first, read back, `JSON.parse`); say "Stamped your install's core version {L} → {V}, the version your org runs." Silent when nothing changes (for example when Step 0c's regeneration already stamped it). On `--dry-run`, say what would be stamped and write nothing.
+
+This covers a publish that publishes a core version without rebuilding the zip, and an admin install left behind by older cores. It runs from core 4.3.0's own publish-updates (the publish after the one that ships 4.3.0); don't use `--no-sync` for the publish that ships 4.3.0, or nothing is stamped until the next publish.
 
 ### Step 6.5: Republish `/shared/dist/` (added in core 3.22.0 — closes `publishdistgap`)
 
@@ -721,7 +767,11 @@ On an empty-diff publish (only there; a has-diff publish runs Step 6.5): read `{
 Run the **backend-distribution publish flow** (canonical definition: `templates/backend-distribution.md` § "Publish flow (admin side — create-org Phase 2, publish-updates; no other caller)") against the artifacts touched by this publish:
 
 1. **Recompute the manifest.** For each directory file (from the local `resource-listings` clone), compute the SHA **per the Canonical SHA-256 rule** in `backend-distribution.md` (stored/git-blob LF bytes — **never `aifs_read` stdout**). Diff against the current `{shared}/dist/manifest.json` (read with `aifs_read`) and upload only changed/new artifacts; read back and verify each upload with the canonical member-side recipe (stat `size` + `head -c` truncation).
-2. **Rewrite `{shared}/dist/manifest.json`** (`dist-manifest/2`) with the new `org_release_tag` (= the core version just published), `channel` / `channel_head` / `sources` from `.agent-index/clone-resolution.json` — `channel_head` is a **string**, `"channel/<name>@<sha7>"` (the channel branch and the first 7 hex characters of the core clone's commit, e.g. `"channel/dev-2@3f9c2ab"`), or `null` when `channel` is null; never an object (finding 77) — the refreshed artifact SHAs (directory files only; the manifest has no binary entries since core 4.0.0), and **`collections[]` taken from `org-config.json` → `installed_collections[]` (`status: "installed"`) with each entry's installed `version`** — after this publish's Step 6 writeback. **Never use a catalog `current_version`** (core 3.31.0 — bug `20260924-8d20ea22-015603-a4ac`: publish #076 advertised email-triage 1.2.3 while the org ran 1.2.2). Assert each `collections[]` version equals both the org-config version and the Step 1 state snapshot (which Step 5 just wrote as `published-state.json`); abort on mismatch. This step and create-org Step 11 are the only writers of `/shared/dist/manifest.json` (`backend-distribution.md`, "Who rewrites the manifest" — finding 74). Verify it reads back + parses.
+2. **Rewrite `{shared}/dist/manifest.json`** (`dist-manifest/2`) with the new `org_release_tag` (= the core version just published), and `channel` / `channel_head` / `sources` from **what the org's backend holds** (core 4.3.0, finding 100; before 4.3.0 they were copied from the admin's clone record, which can be ahead of the backend):
+   - `channel` ← org-config `distribution_channel`;
+   - `channel_head` ← a **string**, `"channel/<name>@<sha7>"` (the channel branch and the first 7 hex characters of the core commit published: the clone record's core commit when Step 0 ran in this publish, org-config's core `source_commit` under `--no-sync`; e.g. `"channel/dev-2@3f9c2ab"`), or `null` when `channel` is null; never an object (finding 77);
+   - `sources`: `agent-index-core` and `agent-index-marketplace` ← the clone record's `{ref_type, ref, commit, version}` when Step 0 ran in this publish (it synced exactly those trees), else from their org-config entries; `agent-index-resource-listings` ← the clone record's entry, when item 1 read the directory files from that clone; each collection with `status: "installed"` ← its org-config entry, `{ref_type: source_ref_type (or derived as in Step 4), ref: source_ref, commit: source_commit, version}` (an entry with no `source_ref`, sideloaded: `{ref_type: null, ref: null, commit: null, version}`); `adapter` ← `{ref_type: "deployed", ref: published-state commits.adapter.ref, checksum: commits.adapter.checksum, version: the deployed adapter.json version}`;
+   - the refreshed artifact SHAs (directory files only; the manifest has no binary entries since core 4.0.0), and **`collections[]` taken from `org-config.json` → `installed_collections[]` (`status: "installed"`) with each entry's installed `version`** — after this publish's Step 6 writeback. **Never use a catalog `current_version`** (core 3.31.0 — bug `20260924-8d20ea22-015603-a4ac`: publish #076 advertised email-triage 1.2.3 while the org ran 1.2.2). Assert each `collections[]` version equals both the org-config version and the Step 1 state snapshot (which Step 5 just wrote as `published-state.json`); abort on mismatch. This step and create-org Step 11 are the only writers of `/shared/dist/manifest.json` (`backend-distribution.md`, "Who rewrites the manifest" — finding 74). Verify it reads back + parses.
 3. **Round-trip self-check (manifestsha guard):** after writing the manifest, re-verify the `infrastructure-directory.json` artifact via the member-side recipe and confirm the computed SHA equals the value just written. If it does not, the publish computed a SHA members will reject — **abort and fix** (do not report success). This is the gate that would have caught the `412094b4` vs `e1d549e4` mismatch at publish time.
 4. **Delete retired binaries (core 4.0.0).** Core 4.0.0 removed the permission helper, so nothing reads `/shared/dist/binaries/` any more. If it exists on the backend (normally only on the first publish after the upgrade), `aifs_list({shared}/dist/binaries/)`, show the admin every file that will be deleted, and delete them and the folder on confirmation, the same way Step 0 confirms remote deletes. If the admin declines, leave it and say it is unused; the next publish offers it again. Idempotent: once the folder is gone this is a silent no-op.
 
@@ -749,10 +799,26 @@ After Step 5, Step 6, and the propagation check succeed, surface confirmation:
 > **What members will experience:**
 > - On next session start: a notice that updates are available
 > - When they run '@ai:update': a guided update process that applies all pending changes
-> {If adapter-bundle-update was included}: "Note: the adapter bundle update will require members to download the new bootstrap zip and restart their session. Consider sending them a heads-up."
+> {If adapter-bundle-update was included}: "Members get the new adapter with `@ai:update` (checksum-verified, ready straight away); new members get it in the bootstrap zip."
 > {If a MAJOR collection update was included}: "Note: the {collection} update is a major version change. Members may need to provide input during the upgrade for reset parameters."
 >
+> {6e's not-set-up lines, one per downloaded collection it skipped (core 4.3.0): "{name} is downloaded but not set up yet, so members weren't given access. Run `@ai:install-collection {name}` to finish."}
+>
 > {6d's private-space report, when it has anything to say (core 4.3.0)}
+
+Then Step 7.5.
+
+---
+
+### Step 7.5: Offer to Update the Admin's Own Install (core 4.3.0, C2 #6)
+
+Runs after Step 7's confirmation, and also after the "Nothing has changed" and record-only endings in Step 3. Not on `--dry-run`.
+
+1. Read the admin's local `members/{member_hash}/member-index.json` (absent → skip this step silently). `n` = its `last_applied_update` (null or absent → none); `m` = the org's `latest.json` `latest_id` (as Step 5 just wrote it, or as read with `aifs_read({shared}/updates/latest.json)`).
+2. If `n` is none or lower than `m`, or `deferred_ops[]` is non-empty, ask: "Your own install is on update #{n}; the org is now on #{m}. Update your install now? (yes / later)" (`n` none: "Your own install hasn't applied any updates yet; the org is now on #{m}. Update your install now? (yes / later)"). Otherwise say nothing.
+3. **yes** → follow `/agent-index-core/api/apply-updates.md` for the admin's member workspace in this session (the admin confirms its plan as any member does). **later** → nothing is written.
+
+When this publish stamped the admin's install (Step 0c or 6j), apply-updates shows "agent-index-core will be updated from {L} to {V}": its Migration 5 keeps the `core_version_before_sync` the stamp recorded (it writes the field only when absent) and Step 3 uses it as the `from_version`.
 
 ---
 
@@ -786,8 +852,9 @@ Never modify collection directories or any file outside the documented write sur
 - `/shared/updates/latest.json`
 - `/shared/updates/published-state.json`
 - `/shared/bootstrap/member-bootstrap.zip` (when bootstrap regen fires per Step 0c's prerequisite subroutine)
-- `/org-config.json` — ONLY these fields, each written by the step named: removal of the retired `binaries` key (6.0), `installed_collections[]` (6a, including `marketplace_id` from 6g, and `source_ref` / `source_commit` / `source_tag` on the core and marketplace entries — finding 89), `agent_index_version` (6b), `resource_ids` (6f), `marketplaces[]` (6g, only when absent), `org_uuid` (6h, only when absent), `installed_collections[].member_read_grant` (6e, 3.32.0). No other org-config fields are mutated. (3.31.0 — bug `20260924-8d20ea22-015604-f386`: the 3.30.0 list omitted 6f and 6g, the same contradiction shape that silently suppressed the 3.7.1 writeback.)
+- `/org-config.json` — ONLY these fields, each written by the step named: removal of the retired `binaries` key (6.0), `installed_collections[]` (6a, including `marketplace_id` from 6g, and `source_ref` / `source_commit` / `source_tag` / `source_ref_type` on the core and marketplace entries — finding 89; core 4.3.0 removes a `source_tag` that isn't the current tag, and the record-only publish in Step 3 writes the same fields), `agent_index_version` (6b), `resource_ids` (6f), `marketplaces[]` (6g, only when absent), `org_uuid` (6h, only when absent), `installed_collections[].member_read_grant` (6e, 3.32.0). No other org-config fields are mutated. (3.31.0 — bug `20260924-8d20ea22-015604-f386`: the 3.30.0 list omitted 6f and 6g, the same contradiction shape that silently suppressed the 3.7.1 writeback.)
 - `/shared/dist/` (Step 6.5)
+- the admin's local `agent-index.json` `version` and `members/{member_hash}/member-index.json` `core_version_before_sync` (regenerate-bootstrap Step 1.1 through Step 0c, and 6j; core 4.3.0)
 
 The pre-3.7.4 Constraints section forbade ALL `org-config.json` writes, contradicting the Step 5 writeback added in 3.7.1 and effectively suppressing it. 3.7.4 corrects this with the precisely-scoped surface list above.
 
@@ -799,9 +866,9 @@ If `published-state.json` exists but is malformed: surface the issue. Offer to r
 
 If the update log has entries but `published-state.json` is missing (file was deleted but log remains): the log is still valid. Reconstruct the baseline from the last log entry's operations (best-effort) or treat everything as new. Surface this to the admin.
 
-If the admin runs `publish-updates` twice in rapid succession without making any org changes between runs: Step 3 produces no operations. Surface "Nothing has changed since the last publish" and halt. Do not create empty log entries.
+If the admin runs `publish-updates` twice in rapid succession without making any org changes between runs: Step 3 produces no operations. Run the Standing Reconciles (6d–6j), surface "Nothing has changed since the last publish", then Step 7.5 (not on `--dry-run`), and halt. Do not create empty log entries.
 
-If a collection on the remote filesystem has a `collection.json` that cannot be parsed: skip that collection in the diff, surface a notice to the admin, and continue with the remaining collections. Do not block the entire publish on one unreadable collection.
+If a collection on the remote filesystem has a `collection.json` that cannot be parsed: skip that collection in the diff (no operation, not a `collection-remove`; Step 5 keeps its previous-state entry), surface a notice to the admin, and continue with the remaining collections. Do not block the entire publish on one unreadable collection.
 
 If the admin has made changes to the local project directory but hasn't pushed them to the remote filesystem (e.g., updated CLAUDE.md locally but not uploaded it): the diff will detect the CLAUDE.md hash change based on the local file. This is correct — the admin is responsible for ensuring the remote state is current before publishing. Surface a reminder: "The update instructions reflect your local state. Make sure all changes have been pushed to the remote filesystem before members apply updates."
 
