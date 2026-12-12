@@ -176,9 +176,9 @@ After deploying, **smoke-test the new executor** (an `aifs_auth_status` + a veri
 
 Surface: "Adapter bundle updated from version {old_version} (built {old_date}) to version {new_version} (built {new_date})."
 
-**4. Halt for session restart:**
+**4. Continue (no restart needed):**
 
-The new executor bundle is ready to use immediately in this session.
+The new executor bundle is ready to use immediately in this session: the executor is a fresh process on every call.
 
 Surface:
 
@@ -196,15 +196,9 @@ Follow the shared subroutine at `agent-index-core/templates/regenerate-bootstrap
 
 The subroutine handles assembling zip contents, LF normalization (closes bug `20260504-8d20ea22-7`), zip creation, upload, the all-members re-share, and updating `published-state.json`.
 
-After the subroutine completes, surface the member distribution instructions:
+After the subroutine completes, surface the next step (core 4.3.0, decision D6: members get the adapter through `@ai:update` once it is published, so they don't replace files by hand):
 
-> "The bootstrap zip has been regenerated with the updated adapter bundle and uploaded to your remote filesystem."
->
-> **For existing members:** They need to download the new bootstrap zip and replace their local `mcp-servers/filesystem/` directory with the updated files. Send them:
->
-> "An updated filesystem adapter is available. Download the latest bootstrap zip from {download location} and replace the files in `mcp-servers/filesystem/` in your `~/agent-index/` directory (`aifs-exec.bundle.js`, `aifs-exec.sh`, and `adapter.json`)."
->
-> **For new members:** The bootstrap zip at the download location is already updated — no action needed.
+> "The bootstrap zip now has the new adapter. Publish now (`@ai:publish-updates`) so existing members get it with `@ai:update`, and don't invite new members until you have."
 
 ---
 

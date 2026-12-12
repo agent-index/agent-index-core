@@ -41,8 +41,9 @@ Optionally:
 - Local `member-index.json` — updated with new versions, new entries, and advanced update cursor
 - Local installed capability files — upgraded or newly installed definitions, setup responses, manifests
 - Local `CLAUDE.md` — replaced if updated
-- Local `mcp-servers/filesystem/` — replaced if adapter bundle updated (requires session restart)
-- Local `pending-update-plan.json` — written if the plan is interrupted (adapter restart or session end)
+- Local `mcp-servers/filesystem/` — replaced if the adapter bundle is updated (used from the next call; no restart)
+- Local `members/{member_hash}/archive/` — capabilities of a collection the org removed, archived (Phase 7)
+- Local `pending-update-plan.json` — written if the plan is interrupted (session ended mid-update)
 
 ---
 
@@ -52,7 +53,7 @@ Optionally:
 
 Before anything else, check for a local `pending-update-plan.json` in `.agent-index/install-state/`. **A plan with `"status": "resolved"` is historical** — a finished run marks it so instead of deleting it (finding 83, Step 6); ignore it and treat it as no pending plan. If an unresolved plan exists:
 
-1. Read the file. It contains a partially completed update plan from a previous session that was interrupted (typically by an adapter bundle update requiring restart).
+1. Read the file. It contains a partially completed update plan from a previous session that was interrupted (session ended mid-update).
 2. Surface to the member: "You have a pending update that was interrupted last session. Want to pick up where you left off?"
 3. On confirmation: skip to Step 5 with the remaining operations from the pending plan. The merge has already been done — just execute what's left.
 4. If the member declines: set the pending plan's `status` to `"resolved"` (don't delete it — finding 83) and proceed with Step 2 to compute a fresh plan from the update log. This handles the case where the admin has published new updates since the interruption — the fresh plan will incorporate everything.
@@ -222,7 +223,15 @@ If the file exists: parse the `entries` array. Filter to entries whose `id` is g
 
 **Deferred operations (core 4.2.0, CI-025) — check these before deciding the member is up to date:** if `member-index.json` has a non-empty `deferred_ops[]` (operations an earlier run held back because they needed a newer adapter; see Phase 0a), add those operations to this run's plan ahead of the new entries' operations, even when no new entries are pending; if the same `entry_id`, operation `type` and (for collection operations) `collection` also appears among the pending entries, keep one. They go through Phase 0a again, are applied by the same phases, and are removed from `deferred_ops` once applied, declined (Phase 6 step 2, including the automatic decline on `--skip-optional`), or dropped by the Step 3 merge (replaced by a later operation for the same target, cancelled, or superseded by a remove), or not applicable (a `collection-update` for a collection the member has no capabilities installed from, which Phase 4 skips). A deferred item whose operation the merge replaced leaves `deferred_ops` when the replacing operation is applied, declined, deferred again (stored under its own `entry_id`) or itself dropped by the merge (cancelled or superseded by a remove), so an older version never comes back on its own. On `--dry-run`, leave `deferred_ops` unchanged. A member with deferred operations is not "up to date", so the halt below doesn't apply to them.
 
-If no entries are pending (the member's cursor matches or exceeds the latest entry) and `deferred_ops` is empty: **before saying so, cross-check the log against `/shared/updates/latest.json`** (same addressing as the log). If `latest_id` is higher than the log's last entry `id`, or higher than the cursor, the log read is stale or wrong — don't conclude "up to date": re-read the log into a fresh `mktemp` file and recheck; if it still disagrees, stop and say "The update log I read ends at #{last id} but your org's latest update is #{latest_id}; not applying anything. Try again in a moment." (bug `20260928-8d20ea22-140909-e0a9`: a stale `/tmp/ul.json` from another session ended at #076 while the real log ended at #079). Only when they agree: if `routing.json` is missing, run Phase 5 now (nothing pending is exactly the case where it would otherwise never be built; session-start and `preferences-management` both tell the member that `@ai:update` creates it); on `--dry-run`, don't run it and say "routing.json is missing; `@ai:update` will create it." Then remove `core_version_before_sync` from `member-index.json` if it's there (Migration 5 may have stored it this run; with nothing to apply, Step 6 never runs to clear it, finding 123). If Migration 2 set `space_move`, run Step 4.5 (the private-space move offer) now, so a member with nothing pending is still offered the move; on `--dry-run` say "Your private space is on your org's Shared Drive. `@ai:update` will offer to move it to your own My Drive." instead. Then surface "You're up to date. No pending updates." and halt.
+If no entries are pending (the member's cursor matches or exceeds the latest entry) and `deferred_ops` is empty: **before saying so, cross-check the log against `/shared/updates/latest.json`** (same addressing as the log). If `latest_id` is higher than the log's last entry `id`, or higher than the cursor, the log read is stale or wrong — don't conclude "up to date": re-read the log into a fresh `mktemp` file and recheck; if it still disagrees, stop and say "The update log I read ends at #{last id} but your org's latest update is #{latest_id}; not applying anything. Try again in a moment." (bug `20260928-8d20ea22-140909-e0a9`: a stale `/tmp/ul.json` from another session ended at #076 while the real log ended at #079). Only when they agree: if `routing.json` is missing, run Phase 5 now (nothing pending is exactly the case where it would otherwise never be built; session-start and `preferences-management` both tell the member that `@ai:update` creates it); on `--dry-run`, don't run it and say "routing.json is missing; `@ai:update` will create it." Then remove `core_version_before_sync` from `member-index.json` if it's there (Migration 5 may have stored it this run; with nothing to apply, Step 6 never runs to clear it, finding 123).
+
+**Nothing pending, but something to offer (core 4.3.0).** Before saying "You're up to date", check two things (read org-config as Migration 5 does, and `/shared/updates/published-state.json` with the same addressing as the update log; stage each in a fresh `mktemp` file and check it parses):
+- **The org's adapter is newer than this install's** (not on `--skip-optional`) (Step 3's rule "The org's published adapter is newer than this install's").
+- **A removal to finish** (Phase 7's retry rule): a collection whose org-config entry has `status: "removed"`, that `published-state.json` `installed_collections[]` no longer lists, and from which the member still has `member-index.json` entries. If `published-state.json` can't be read or parsed, treat every removal as not yet published: remove nothing and show no line for it.
+
+If either holds, show a plan in Step 4's format holding just those lines: the Phase 7 removal line and its dependency lines under "Required updates", as Step 4 does, the adapter line under "Optional", and Step 4's private-space line when its conditions hold (Step 4.5 follows in the same run). On `--dry-run`, show it and halt. Declined → "Not now." and halt; nothing records a decline, so the next `@ai:update` offers it again. When the only update line is the optional adapter, "no" to it is not a decline of the plan: run Step 4.5 when `space_move` is set. On confirmation, run Phase 7 for the removals, then Phase 3 for the adapter when the member said yes to it (not on `--skip-optional`; without Phase 3 steps 6 and 8: no pending-plan file, and no later phase runs), then Step 4.5 when `space_move` is set. In this plan there is **no `target_cursor`**: the cursor is unchanged. Finish with the completion lines instead of "You're up to date": after an adapter install, run Step 6 for them (it writes no `last_applied_update` and has no "You're now current through" line); after removals only, say Phase 7's done line(s) and don't run Step 6; when neither ran (the adapter was declined and there were no removals), say "You're up to date. No pending updates." Halt.
+
+Otherwise, if Migration 2 set `space_move`, run Step 4.5 (the private-space move offer) now, so a member with nothing pending is still offered the move; on `--dry-run` say "Your private space is on your org's Shared Drive. `@ai:update` will offer to move it to your own My Drive." instead. Then surface "You're up to date. No pending updates." and halt.
 
 Collect all pending entries in chronological order (by `id`). Proceed to Step 3.
 
@@ -260,7 +269,7 @@ For each operation in the entry:
 
 **`collection-update`:** If the collection already has an entry in `collection_updates`, replace it — latest version wins. Always set `from_version` to the member's currently installed version of that collection (from `member-index.json` capability entries), not from the operation's `from_version`. If the collection also appears in `collection_installs` (it was newly installed in an earlier pending entry and then upgraded in a later one), merge: update the install operation's `version` to the latest and drop the update operation.
 
-**`collection-install`:** Add to `collection_installs`. If a later entry has a `collection-remove` for the same collection, both cancel out — remove from both maps. If a later entry has a `collection-update` for the same collection, update the install's version to the latest.
+**`collection-install`:** Add to `collection_installs`. If a later entry has a `collection-remove` for the same collection, both cancel out — remove from both maps. If a later entry has a `collection-update` for the same collection, update the install's version to the latest. **Removed, then installed again (core 4.3.0, D9):** if the collection is already in `collection_removes` (an earlier pending entry removed it, and the admin brought it back), drop the removal. If the member still has capabilities from it (`member-index.json`), turn this install into a `collection-update` to the install's `version` (in `collection_updates`, `from_version` as above), so nothing is archived; otherwise keep the `collection-install`.
 
 **`collection-remove`:** Add to `collection_removes`. If the collection exists in `collection_installs` (installed and then removed within the pending window), both cancel out. If the collection exists in `collection_updates`, drop the update — a removal supersedes an upgrade.
 
@@ -274,11 +283,15 @@ For each operation in the entry:
 
 **Retired capabilities (finding 69).** Core and the marketplace can drop capabilities between versions (core 4.0.0 dropped `permission-change-helper` and `pin-binary-version`), and nothing else removes them from a member's install. When the plan has a `core_update` or `marketplace_update`, read that collection's `collection.json` from its read base (the org's copy, which is the target version) and put every `member-index.json` entry with that `collection` whose `name` isn't in `api[]` into a `retired_capabilities` list. Step 4 shows it; Phase 1 archives them. (`permission-change-helper` is already handled by Step 1.6 item 8.)
 
+**Removals to finish (core 4.3.0).** For each collection meeting Phase 7's retry rule (org-config `status: "removed"`, `published-state.json` no longer lists it, read as Step 2's check does, and the member still has `member-index.json` entries from it; unreadable → none) that isn't already in `collection_removes`, add a `collection-remove` to `collection_removes`, so Step 4 shows its line and Phase 7 runs it.
+
 **After processing all entries:** the merged plan represents the minimum set of operations to bring the member from their current state to the org's current desired state.
 
-Record the `target_cursor` — the `id` of the last pending entry. This is what `last_applied_update` will be set to after successful completion. If no entries are pending (only deferred operations), `target_cursor` is the current `last_applied_update`: Step 6 leaves the cursor unchanged. If at least one of them was applied, Step 6's last line becomes "Applied the updates held back earlier." in place of "You're now current through ..."; if none was, Step 6 has no "You're now current through" line. If the merge leaves the plan with no operations (every deferred item was dropped or isn't applicable, or the pending entries cancel out), don't go to Step 4. If no entries were pending, first cross-check the log against `/shared/updates/latest.json` as Step 2 does, and stop with Step 2's message if it still disagrees, before writing anything. Not on `--dry-run`: update `deferred_ops`, set `last_applied_update` to `target_cursor`, and remove `core_version_before_sync`. Then finish as Step 2 does when nothing is pending: build `routing.json` (Phase 5) if it's missing (on `--dry-run`, say it's missing instead), run the Step 4.5 offer if `space_move` is set (Step 2), say "You're up to date. No pending updates." and halt.
+Record the `target_cursor` — the `id` of the last pending entry. This is what `last_applied_update` will be set to after successful completion. If no entries are pending (only deferred operations), `target_cursor` is the current `last_applied_update`: Step 6 leaves the cursor unchanged. If at least one of them was applied, Step 6's last line becomes "Applied the updates held back earlier." in place of "You're now current through ..."; if none was, Step 6 has no "You're now current through" line. If the merge leaves the plan with no operations (every deferred item was dropped or isn't applicable, or the pending entries cancel out), don't go to Step 4. If no entries were pending, first cross-check the log against `/shared/updates/latest.json` as Step 2 does, and stop with Step 2's message if it still disagrees, before writing anything. Not on `--dry-run`: update `deferred_ops`, set `last_applied_update` to `target_cursor`, and remove `core_version_before_sync`. Then finish as Step 2 does when nothing is pending: build `routing.json` (Phase 5) if it's missing (on `--dry-run`, say it's missing instead), run Step 2's "Nothing pending, but something to offer" check and, when it shows a plan, finish as it says (that plan carries the move offer); otherwise run the Step 4.5 offer if `space_move` is set (Step 2), say "You're up to date. No pending updates." and halt.
 
-**An adapter the plan needs but doesn't carry (CI-025, findings 122, 124).** If any operation in the merged plan carries `requires_adapter`, the plan has no `adapter-bundle-update`, and the installed `mcp-servers/filesystem/adapter.json` `version` is older than the requirement for this org's backend: read `published-state.json` now (`adapter_bundle.version`, `commits.adapter.checksum`; `/shared/updates/published-state.json`). If its version meets the requirement, add an `adapter-bundle-update` with that version and checksum (`ref: published-state`) to the plan here, so Step 4 shows it (with its restart note) and the member approves it; Phase 0a then runs it first. Otherwise the plan stays as is, and Phase 0a holds the operations back. The same applies, with 2.12.0 (gdrive) / 2.8.0 (onedrive) as the requirement, when the plan has a `collection-install` (except on `--skip-optional`), or a `collection-update` for a collection the member has capabilities installed from, and the installed adapter is below that version or `adapter.json` can't be read (Phase 0a step 3a).
+**An adapter the plan needs but doesn't carry (CI-025, findings 122, 124).** If any operation in the merged plan carries `requires_adapter`, the plan has no `adapter-bundle-update`, and the installed `mcp-servers/filesystem/adapter.json` `version` is older than the requirement for this org's backend: read `published-state.json` now (`adapter_bundle.version`, `commits.adapter.checksum`; `/shared/updates/published-state.json`). If its version meets the requirement, add an `adapter-bundle-update` with that version and checksum (`ref: published-state`) to the plan here, so Step 4 shows it and the member approves it; Phase 0a then runs it first. Otherwise the plan stays as is, and Phase 0a holds the operations back. The same applies, with 2.12.0 (gdrive) / 2.8.0 (onedrive) as the requirement, when the plan has a `collection-install` (except on `--skip-optional`), or a `collection-update` for a collection the member has capabilities installed from, and the installed adapter is below that version or `adapter.json` can't be read (Phase 0a step 3a).
+
+**The org's published adapter is newer than this install's (core 4.3.0).** When the merged plan has operations (an empty plan finishes through the empty-plan halt above, which runs Step 2's check), if the plan still has no `adapter-bundle-update` after the rule above, read `published-state.json` (same addressing as the update log, Step 2; staged in a fresh `mktemp` file and checked; if it can't be read or parsed, skip this rule). The org's adapter is newer when `adapter_bundle.version` is higher than the installed `mcp-servers/filesystem/adapter.json` `version` (numerically, one component at a time), or, when `commits.adapter.ref` starts with `channel/`, when `commits.adapter.checksum` differs from the installed `exec_bundle_checksum`. If so, add an `adapter-bundle-update` with that version and checksum (`ref: published-state`) as an **optional** item (`optional: true`). Nothing records a decline, so the next `@ai:update` offers it again while the installed adapter is older. When the rule above adds it as required, this one doesn't apply.
 
 **On success:** Proceed to Step 4.
 
@@ -295,18 +308,20 @@ Present the merged plan to the member. Group operations by category with clear d
 > **Required updates** (applied automatically):
 > {core-update, if present}: agent-index-core will be updated from {from} to {target}
 > {marketplace-update, if present}: agent-index-marketplace will be updated from {from} to {target}
-> {claude-md-update, if present}: CLAUDE.md will be refreshed with current org directives
-> {adapter-bundle-update, if present}: Adapter bundle will be updated from {from} to {target} (requires session restart)
+> {claude-md-update, if present}: CLAUDE.md will be refreshed with current org directives (takes effect in your next session)
+> {adapter-bundle-update, if present and not optional}: Adapter bundle will be updated from {from} to {target}
 > {collection-updates, for collections the member has capabilities installed from}: {collection} will be upgraded from {from} to {target} {if has_migration: "(may require your input during setup)"}
+> {collection-removes, for collections the member has capabilities installed from (core 4.3.0)}: {collection} has been removed from your org; its capabilities ({list}) will be removed from your workspace (files archived, not deleted)
+> {for each installed capability from another collection (not itself being removed) whose manifest `dependencies.skills` names a capability being removed}: {task} uses {skill}, which is being removed; it may stop working
 > {retired_capabilities, if any}: {name} ({collection}) no longer exists in {collection} {target}; it will be removed from your workspace and its files archived (not deleted)
 > {if Step 1.6 item 8 ran}: Archived the retired permission-change-helper skill
 > {if Step 1.7 removed rows}: Removed {n} routing phrases for capabilities you don't have installed
 >
-> **Optional — new collections available:**
+> **Optional:**
 > {collection-installs}: {collection display name} ({category}) — {description from collection.json}. You can choose to install capabilities from this collection.
+> {adapter-bundle-update with `optional: true` (Step 3; core 4.3.0)}: Filesystem adapter {installed} → {org's}: your org has published a newer one. Install it? (checksum-verified, ready straight away)
 >
 > **Informational:**
-> {collection-removes}: {collection} has been removed from the org. Your installed capabilities will continue to work but won't receive future updates.
 > {org-config-updates}: Org configuration changes: {change descriptions}
 > {if Migration 2 set `space_move`, the adapter gate passed, and `space_move.unfinished` is not `switching` or `switched`}: Your private space is on your org's Shared Drive. After you confirm this plan, I'll offer to move it to your own My Drive.
 >
@@ -314,7 +329,9 @@ Present the merged plan to the member. Group operations by category with clear d
 
 If `--dry-run`: display the plan and halt. On `--dry-run`, mark each operation Phase 0a would hold back (the installed and published adapters are both below its requirement, or below 2.12.0 / 2.8.0 for step 3a's set) as "(held back until filesystem adapter {version})".
 
-If `--skip-optional`: note that optional items will be skipped.
+If `--skip-optional`: note that optional items will be skipped (the optional adapter line included).
+
+A `collection-remove` for a collection the member has no capabilities from shows nothing (Phase 7 skips it silently). The optional adapter line is answered here: yes → Phase 3 installs it; no → it is dropped from this run's plan and nothing is recorded.
 
 The private-space line: on OneDrive "Shared Drive" reads "SharePoint document library" and "My Drive" reads "OneDrive", here and in Step 4.5. On `--dry-run` it reads "Your private space is on your org's Shared Drive. `@ai:update` will offer to move it to your own My Drive." and nothing runs. On `--skip-optional` the move is treated as "not now" (Step 4.5 doesn't run).
 
@@ -326,7 +343,7 @@ On confirmation: proceed to Step 4.5 when `space_move` is set, else to Step 5.
 
 Runs after the member confirms the plan in Step 4 and before Step 5, when Migration 2 set `space_move` (and from Step 2 or Step 3 just before "You're up to date" when nothing is pending). Not on `--dry-run` or `--skip-optional`, and not on a resumed plan (Step 1 → Step 5). Every call to the move script follows § "Running the move script". A move that stops part-way never blocks the update: say why in one line and go on to Step 5.
 
-When Step 4.5 was run from Step 2 or Step 3 (nothing pending), every "go to Step 5" below means: return to that step, say "You're up to date. No pending updates." and halt.
+When Step 4.5 was run from Step 2 or Step 3 (nothing pending), every "go to Step 5" below means: return to that step, say "You're up to date. No pending updates." and halt (or, when Step 2 showed its adapter or removal plan, finish with that plan's completion lines instead).
 
 On OneDrive, "Shared Drive" reads "your org's SharePoint document library" and "My Drive" reads "your own OneDrive" in every message below.
 
@@ -453,7 +470,7 @@ If `claude-md-update` is present:
 
 **Phase 3 — Adapter bundle**
 
-If `adapter-bundle-update` is present (and Phase 0a didn't already apply it):
+If `adapter-bundle-update` is present (and Phase 0a didn't already apply it). An optional one (Step 3's "The org's published adapter is newer than this install's", core 4.3.0) runs only when the member said yes to its line in Step 4 (never on `--skip-optional`), exactly like any other adapter update: bundle from the bootstrap zip, checksum gate, smoke test. The new bundle is used from the next executor call; no restart is needed.
 1. Read the bootstrap zip (gdrive `id:{resource_ids.shared_root}/bootstrap/member-bootstrap.zip`, else `/shared/bootstrap/member-bootstrap.zip`) (or the adapter bundle files directly if the admin has published them to a known location).
 2. **Verify bundle integrity BEFORE overwriting anything — and do not defer on the sandbox proxy notice.** The fetch runs through the sandbox's transport proxy, so an `[aifs] Proxy detected — added CA certificate from …` line is **expected, benign, and not a trust signal** — it is documented adapter behavior (since v2.0.2) and prints on every aifs-exec call. Bundle authenticity is established by the **checksum gate below, not by transport trust**, so proceed through these checks rather than pausing on the proxy notice:
    - **Checksum gate (required).** Compute the fetched `aifs-exec.bundle.js`'s SHA-256 and compare it to the `exec_bundle_checksum` declared in the target `adapter.json` (which itself comes from the trusted org backend). On mismatch: **abort, do not install**, surface "adapter bundle checksum mismatch — expected `<declared>`, got `<actual>`; this is a security failure, not retrying. Report to your admin." A matching hash defeats any in-transit tampering regardless of the proxy.
@@ -518,6 +535,7 @@ This phase runs **unconditionally** on every `apply-updates` invocation that rea
 2. Build the org's collection-version map: read org-config (gdrive `aifs_read("id:{org_config_id}")`, OneDrive `/org-config.json`; see "Remote addressing") and extract `installed_collections[]`. For each entry `{ name, version, status }` with `status: "installed"`, record `orgCollectionVersions[name] = version`. (Skip entries that are removed/deprecated.)
 3. Build the member's effective collection set: union of the collections appearing in `member-index.installed.skills[].collection` and `member-index.installed.tasks[].collection`. (Members may have a subset of the org's installed collections.)
 4. For each collection `C` in the effective set:
+   - **Removed collections (core 4.3.0).** If `C` is in this run's `collection_removes`: skip it silently (Phase 7 removes it). If `C`'s org-config entry has `status: "removed"` and the removal is published — `/shared/updates/published-state.json` `installed_collections[]` no longer lists `C` (use the result of Step 3's "Removals to finish" read when Step 3 ran in this run; only on a resumed plan (Step 1 → Step 5) read it here, once, with the same addressing as the update log) — but `C` isn't in this run's `collection_removes`: run Phase 7's removal for it now (the retry rule in Phase 7) and skip it here. If `published-state.json` can't be read or parsed, treat the removal as not yet published. A removed entry whose removal isn't published yet: skip it silently and remove nothing (until the admin publishes, `@ai:update` removes nothing). None of these shows the notice below.
    - Let `orgVersion = orgCollectionVersions[C]` (the version the org has installed). If absent (collection is in member's installs but not in org-config — this is an inconsistency; surface a notice and skip).
    - Let `syncedVersion = manifest_sync[C]` (may be undefined).
    - Let `syncedRevision = manifest_sync_subroutine_revision[C]` (may be undefined; treat as 0).
@@ -706,13 +724,19 @@ For each `collection-install` (on `--skip-optional`, each one counts as declined
    - Write to `member-index.json`; set `manifest_sync[<collection>]` and `manifest_sync_subroutine_revision[<collection>]` so the new install is recorded as synced. Merge the triggers of the capabilities just installed into `routing.json` (Phase 4 step 4's rule — finding 90).
 4. After installation (or skip): surface result and continue.
 
-**Phase 7 — Collection removals (informational)**
+**Phase 7 — Collection removals (core 4.3.0: the installer removes them)**
 
-For each `collection-remove`:
+For each `collection-remove` the member has capabilities from (local `member-index.json` only; this phase makes no remote read, so it works when the member's access to the collection's folder is already gone). A member with nothing from the collection: skip it silently. Removals are never deferred (Phase 0a).
 
-1. Check whether the member has capabilities installed from this collection
-2. If yes: surface "{collection} has been removed from your org. Your installed capabilities ({list}) will continue to work with their current versions, but they won't receive future updates. You can keep using them or say '@ai:setup' to remove them."
-3. If no: skip silently — the member never had anything from this collection.
+1. For each capability with that `collection` in `member-index.json`: archive the folder its `installed_path` names (resolved as Phase 4.5 step 4.1 does: plural `skills/` / `tasks/` and paths relative to `members/{member_hash}/` included, finding 70), else `members/{member_hash}/installed/{collection}/{type}/{name}/`, to `members/{member_hash}/archive/{YYYYMMDDTHHMMSSZ}-{collection}/{type}/{name}/`, and any pre-3.6 `members/{member_hash}/{type}/{name}/` copy (when it is a different folder) to `members/{member_hash}/archive/{YYYYMMDDTHHMMSSZ}-{collection}/pre-3.6/{type}/{name}/`; then remove its `member-index.json` entry (only after its folders are archived, so a failed archive leaves the entry and the retry rule completes it). `{YYYYMMDDTHHMMSSZ}` is one timestamp per collection per run, so every folder this run archives for the collection lands in the same `archive/{YYYYMMDDTHHMMSSZ}-{collection}/`. `installed/{collection}/apps/` is archived to that archive folder too. Never delete: these are org-setup's "Removing an Installed Capability" mechanics without its per-item prompt (the plan was confirmed). Archive = copy, compare the byte count, then remove the original. **A refused delete** (a Cowork mount without delete permission, finding 83) is one line, not a failure: "Couldn't remove the old copy of {collection} from `installed/` (this folder doesn't allow deletes); it is archived and no longer used." A folder that doesn't exist is nothing to archive, not a failure: remove the entry. Archive `apps/`, then do steps 2–4, before removing the last remaining entry; step 5 follows the removal (so until steps 2–4 are done an entry remains, and the retry rule finishes them if this run stops). If an archive fails, stop this collection's removal there: leave its remaining entries, `apps/`, routing, `manifest_sync` and `deferred_ops` items as they are, skip steps 2–5, and say "Couldn't finish removing {collection} ({error}); your next `@ai:update` finishes it."
+2. `routing.json` (if it exists and parses): mappings with `collection` = this collection: a `collection-default` is removed; a `member-custom` is set `active: false`, with "'{phrase}' pointed at {capability} in {collection}, which your org removed; it's switched off."
+3. Remove `manifest_sync[{collection}]` and `manifest_sync_subroutine_revision[{collection}]` from `member-index.json`.
+4. Remove `{collection}` items from `deferred_ops[]`.
+5. Say: "Removed {collection} from your workspace: {n} capabilities archived in `archive/{folder}`." `{n}` counts the capabilities whose folders this run archived, and `{folder}` is this run's `{YYYYMMDDTHHMMSSZ}-{collection}` (one timestamp per collection per run). When {n} is 0 (every capability folder was already archived or missing; an `apps/` archived by this run still goes to `archive/{folder}`), say "Removed {collection} from your workspace." instead.
+
+A failure in one collection's removal is reported and the others continue; the cursor advances (Step 6) as usual.
+
+**Retry is a standing rule.** This removal runs, and says its done line, through Step 3's "Removals to finish" (or Step 2's offer when nothing is pending), with Phase 4.5 step 4 as a fallback on a resumed plan (Step 1 → Step 5, where Step 3 didn't run; otherwise Phase 4.5 uses Step 3's read and adds nothing the confirmed plan didn't show), for any collection whose org-config entry has `status: "removed"` **and** whose removal is published (`/shared/updates/published-state.json` `installed_collections[]` no longer lists it; read with the same addressing as the update log; unreadable or unparseable → not yet published, remove nothing, no plan line) and from which the member still has `member-index.json` entries, instead of the "in member's installs but not in org-config" notice. So a removal that failed, or one a member skipped by declining the plan, is completed on a later `@ai:update` without a new update entry. Until the admin publishes, `@ai:update` removes nothing.
 
 **Phase 8 — Org config changes (informational)**
 
@@ -735,7 +759,7 @@ After all phases complete (or after the member has declined all optional items):
 3. Surface the completion summary:
 
 > "Updates applied successfully.
-> {Summary of what was done: N capabilities upgraded, N new capabilities installed, CLAUDE.md refreshed, etc.}
+> {Summary of what was done: N capabilities upgraded, N new capabilities installed, CLAUDE.md refreshed (takes effect in your next session), Phase 7's "Removed {collection} from your workspace…" lines, etc.}
 > {Any items skipped or deferred}
 > You're now current through update #{target_cursor} (published {date})."
 
@@ -823,7 +847,7 @@ The merge algorithm in Step 3 must produce a correct net plan regardless of how 
 
 - For any given target (collection, infrastructure component, CLAUDE.md, adapter), only one operation should exist in the merged plan
 - The `from_version` in merged operations must reflect the member's *actual current state*, not the operation's original `from_version` (which reflected the org state at the time of that publish)
-- Install-then-remove cancels out. Install-then-update becomes install-at-latest. Update-then-remove becomes remove.
+- Install-then-remove cancels out. Install-then-update becomes install-at-latest. Update-then-remove becomes remove. Remove-then-install (an uninstalled collection brought back) drops the removal: an update for a member who still has capabilities from it, else the install (core 4.3.0).
 - An operation carrying a `commit` is never skipped for having the same (or a lower) version than installed (channel candidates and channel→release moves).
 - `applied_commits` is keyed by repo name, as in the clone record (Step 6).
 - The cursor advances to the last entry ID regardless of which individual operations were applied, skipped, or declined — the cursor tracks what was *processed*, not what was *accepted*
@@ -832,9 +856,11 @@ The merge algorithm in Step 3 must produce a correct net plan regardless of how 
 
 Never modify org files on the remote filesystem (collections, org-config, registry, `/shared/updates/`). This task reads them and writes the member's local workspace. The only remote writes are to the member's own space and handshake, by the standing migrations that maintain them (Migration 2 creates the space and writes the handshake; Migration 7 writes the space's `org.json`), **and the private-space move (Step 4.5, Migrations 1 and 2): the new space, its progress record, the handshake, the move report next to it, and, at the switch and in later catch-ups only, the member's own pointer files in the org's shared indexes** (`applyremotewrites`, finding 51).
 
+Phase 7 writes inside `members/{member_hash}/installed/` as the installer (it archives a removed collection's capabilities and `apps/`), as Phase 1 step 8 does for retired capabilities.
+
 Never skip the plan presentation (Step 4) unless resuming from a pending plan (Step 1), where the plan was already presented in the previous session, or the merged plan has no operations (Step 3 finishes as up to date).
 
-Never advance the cursor without completing or explicitly declining all operations in the merged plan. If the session must end mid-plan (adapter restart, interruption), write `pending-update-plan.json` with `"status": "pending"` and the remaining operations (Step 1's resume path) and leave the cursor unmoved — the cursor advances only when the plan is fully resolved.
+Never advance the cursor without completing or explicitly declining all operations in the merged plan. If the session must end mid-plan (interrupted: session ended mid-update), write `pending-update-plan.json` with `"status": "pending"` and the remaining operations (Step 1's resume path) and leave the cursor unmoved — the cursor advances only when the plan is fully resolved.
 
 <!-- RECONSTRUCTED 2026-06-10: final-sentence completion of a tail lost to truncation (bug 20260608-8d20ea22-003039-trunc); reviewed and approved by Bill. -->
 
