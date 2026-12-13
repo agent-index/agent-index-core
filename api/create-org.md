@@ -518,7 +518,6 @@ Present the remote filesystem layout that will be created:
 > `/agent-index-core/` — Core collection (uploaded from local)
 > `/shared/bootstrap/` — Member bootstrap zip
 > `/shared/members/artifacts/` — Per-member shared output namespace
-> `/shared/marketplace-cache/` — Cached marketplace data
 > `/shared/reports/` — Aggregated reports
 > `/shared/dashboards/` — Dashboards
 > `/shared/reference/` — Reference materials
@@ -575,7 +574,6 @@ On confirmation, execute the following writes. All remote writes use `aifs_*` to
 ```
 /shared/bootstrap/.gitkeep
 /shared/members/artifacts/.gitkeep
-/shared/marketplace-cache/.gitkeep
 /shared/reports/.gitkeep
 /shared/dashboards/.gitkeep
 /shared/reference/.gitkeep

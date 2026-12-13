@@ -137,7 +137,6 @@ Agent-index uses a two-tier filesystem: member files are local, org/shared files
       /{member_hash}/
         member-folder.json            ← handshake: where the member's private space is (and any move record)
         space-move-report.json        ← left by a private-space move, for the admin report (no file names)
-    /marketplace-cache/
     /bootstrap/
       member-bootstrap.zip            ← bootstrap zip for new members
     /dist/                            ← distribution layer (Release C) — members read from here, not GitHub
