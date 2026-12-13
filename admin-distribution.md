@@ -1,7 +1,7 @@
 # Agent-Index Admin and Distribution
 
 **Maintained by:** agent-index
-**Last Updated:** 2026-10-19
+**Last Updated:** 2026-12-13
 
 ---
 

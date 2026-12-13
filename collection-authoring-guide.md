@@ -1,7 +1,7 @@
 # Collection Authoring Guide
 
 **Companion to:** the developer collection's `marketplace-eligibility.md` (the formal requirements) and `runtime-reference.md` (the runtime rules)
-**Last Updated:** 2026-10-19
+**Last Updated:** 2026-12-13
 
 ---
 
