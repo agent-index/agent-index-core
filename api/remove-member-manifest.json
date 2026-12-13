@@ -23,5 +23,6 @@
   ],
   "optional_external_dependencies": [],
   "reads_from": "/members-registry.json",
-  "writes_to": "/members-registry.json"
+  "writes_to": "/members-registry.json",
+  "_file_end": "AIFS:FILE-END"
 }

@@ -53,3 +53,4 @@ echo "Remote filesystem operations use on-demand execution via aifs-exec.sh." >&
 # No server to start — the exec wrapper is called directly by Claude.
 # Exit cleanly so the plugin reports success.
 exit 0
+# AIFS:FILE-END

@@ -30,3 +30,5 @@ CLI users do not need this plugin — the session-bootstrap hook and session-sta
 ## Previous Architecture (Removed)
 
 Earlier versions used a persistent MCP server process that Cowork would start via this plugin, with an HTTP bridge daemon as a fallback when the server was terminated mid-session. This architecture was removed because Cowork's platform-level process management would terminate the server unpredictably, the bridge added complexity and its own failure modes, and the on-demand executor proved more reliable with comparable performance when path caching is warm.
+
+<!-- AIFS:FILE-END -->

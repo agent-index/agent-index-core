@@ -130,3 +130,5 @@ If the caller is not an admin, the `admin_audit_url` is omitted; the resource UR
 - **Resource is a folder.** Drive Activity supports folder-level activity views via the same URL pattern. Works without modification.
 - **Shared Drive.** Both file-level and drive-level activity URLs are surfaced.
 - **Member running on a resource they own but not an admin.** Their Drive Activity view is scoped to what they can see — fewer events than an admin would see, which is correct.
+
+<!-- AIFS:FILE-END -->

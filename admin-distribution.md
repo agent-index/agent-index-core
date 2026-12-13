@@ -399,3 +399,5 @@ Org roles are stored in the `org_roles` array in `org-config.json`:
 - Editable by org admins via `edit-org`
 - Removing a role does not affect existing members — their installed capabilities remain
 - Adding a collection to a role's defaults triggers a session-start notice for existing members with that role who haven't installed it.
+
+<!-- AIFS:FILE-END -->

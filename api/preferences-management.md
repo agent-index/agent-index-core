@@ -228,3 +228,5 @@ If `routing.json` does not exist: **do not create it.** `apply-updates` populate
 If `routing.json` exists but cannot be parsed: do not write to it. Surface the problem and suggest reporting it with '@ai:report-bug'. Never overwrite an unreadable file with a fresh one; that would discard the member's customizations.
 
 If a member asks to manage preferences for another member: this skill manages the current member's preferences only. Org-wide defaults are managed through collection setup, not through this skill.
+
+<!-- AIFS:FILE-END -->

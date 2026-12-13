@@ -52,3 +52,5 @@ None.
 
 ### Migration Notes
 - v1.0 (initial release): introduced as part of agent-index-core 3.1.0 (Access Control project Phase 1).
+
+<!-- AIFS:FILE-END -->

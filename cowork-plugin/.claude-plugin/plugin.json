@@ -1,5 +1,6 @@
 {
   "name": "agent-index-filesystem",
   "version": "2.0.0",
-  "description": "Validates the agent-index remote filesystem exec bundle is present in the Cowork session. Discovers the workspace automatically."
+  "description": "Validates the agent-index remote filesystem exec bundle is present in the Cowork session. Discovers the workspace automatically.",
+  "_file_end": "AIFS:FILE-END"
 }

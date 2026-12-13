@@ -76,5 +76,6 @@
         "tested_by": "setup-time-reachability-check"
       }
     ]
-  }
+  },
+  "_file_end": "AIFS:FILE-END"
 }

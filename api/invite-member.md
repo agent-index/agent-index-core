@@ -312,3 +312,5 @@ Append an activity event to a local audit hint file (no remote audit log — tha
 - **Concurrent admin invites.** Two admins running invite-member simultaneously are protected by revision-aware writes on members-registry.json. The retry-on-conflict loop in Step 8 handles the race transparently. The grants themselves have no contention concern — sharing the same grant twice is a no-op.
 - **Re-invite of a member whose old data was archived/deleted manually.** If the directory was removed but the registry still contains the old entry (unusual state), the task detects the registry entry, asks the admin to confirm, and re-creates the directory.
 - **Admin answers the table with a question or a different request.** The procedure cancels that run (nothing applied). Answer them, then re-run Step 6. It re-reads current access, so anything an earlier run applied shows as already in effect.
+
+<!-- AIFS:FILE-END -->

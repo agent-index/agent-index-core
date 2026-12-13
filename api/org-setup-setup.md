@@ -53,3 +53,5 @@ None unless the org-setup skill's onboarding flow changes significantly in a fut
 
 ### Migration Notes
 - v1.0 → future versions: migration notes will be added here as new versions are published.
+
+<!-- AIFS:FILE-END -->

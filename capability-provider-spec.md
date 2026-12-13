@@ -1082,3 +1082,5 @@ This specification has been integrated into the following documents:
 3. **`collection.json` schema**: `provides` and `requires` are optional arrays (empty array or absent means "no capabilities provided/required"). Existing collections remain valid without them.
 
 *This specification is the authoritative reference for the capability provider system. Normative requirements are also captured in the developer collection's `marketplace-eligibility.md` § "Capability Provider Requirements" and practical guidance in `collection-authoring-guide.md`.*
+
+<!-- AIFS:FILE-END -->

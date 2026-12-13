@@ -38,5 +38,6 @@
   "identity_resolution": {
     "method": "sha256-email",
     "hash_length": 16
-  }
+  },
+  "_file_end": "AIFS:FILE-END"
 }

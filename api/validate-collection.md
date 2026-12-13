@@ -302,3 +302,5 @@ If the collection has files in `/internal/` (private skills/tasks): validate the
 If the author runs validation immediately after `author-collection`: everything should pass (since author-collection generates standards-compliant files). If it doesn't, that's a bug in author-collection worth noting.
 
 If `collection.json` is valid JSON but has extra fields not in the spec: ignore them. The spec defines required fields, not an exclusive schema.
+
+<!-- AIFS:FILE-END -->

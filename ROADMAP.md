@@ -84,3 +84,5 @@ Known bugs are tracked in the `bug-reports` collection, not here. Open items aga
 - **The update system separates publication from application.** `publish-updates` is admin-only and runs once when the org changes. `apply-updates` is member-facing and can be run multiple times. This asymmetry is intentional: it ensures a single source of truth for what the org state is, while letting members apply updates at their own pace. Members cannot accidentally publish inconsistent state.
 
 - **Capability bindings are not queryable at runtime.** Collections cannot ask "who provides X capability" during execution. Instead, bindings are resolved at install time and written to a config file. This forces consumers to be resilient to binding resolution failures (e.g., provider unavailable) rather than deferring decisions to runtime.
+
+<!-- AIFS:FILE-END -->

@@ -61,3 +61,5 @@ This exception grants no rights in the names, logos or trademarks of Agent Index
 *Agent Index Collection Exception, version 1.0. Copyright (c) 2026 Agent Index Inc. This exception text may be copied and used to license other software.*
 
 SPDX expression for repositories that use it: `AGPL-3.0-only WITH LicenseRef-AgentIndex-Collection-Exception-1.0`
+
+<!-- AIFS:FILE-END -->

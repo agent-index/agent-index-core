@@ -546,3 +546,5 @@ If the author wants a collection with no API members (roles only): this is valid
 If the author describes external dependencies that aren't yet available in the org: create the collection with the dependencies declared. They'll be surfaced as informational notices at install time.
 
 If the collection needs a tutorial skill: suggest adding one based on the pattern established by existing collections (projects-tutorial, strategy-tutorial, capture-tutorial). A tutorial skill is a guided tour of the collection's concepts and workflows — it explains but does not perform operations.
+
+<!-- AIFS:FILE-END -->

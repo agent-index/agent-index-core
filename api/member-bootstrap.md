@@ -413,3 +413,5 @@ If the exec shell wrapper is not found at `mpc-servers/filesystem/aifs-exec.sh`,
 If the member workspace already exists locally but member-index.json does not: this is a partial prior setup. Create member-index.json without recreating the directory structure. Proceed normally.
 
 If a network timeout occurs during any remote call: surface the timeout, explain that the remote filesystem may be temporarily unavailable, and offer to retry. For auth flows, the auth code may still be valid — try completing with the same code before regenerating.
+
+<!-- AIFS:FILE-END -->

@@ -73,3 +73,5 @@ bash mcp-servers/filesystem/aifs-exec.sh aifs_auth_status
 - **One verified setup (2026-11-17):** Windows 11 26200.9911; Virtual Machine Platform and WSL on; Hypervisor Platform and Hyper-V off; cloud Cowork session linked to the computer with the Agent-Index folder connected.
 - **Known unresolved case:** a setup on the same build, with those features plus Hypervisor Platform on, couldn't run the executor. Features and build don't explain it. The likely causes are a session that wasn't linked, or a local sandbox that didn't start.
 - **Workaround:** the Code tab.
+
+<!-- AIFS:FILE-END -->

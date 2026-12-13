@@ -1151,3 +1151,5 @@ Use this checklist before submitting a collection to the marketplace:
 ---
 
 *This guide is versioned alongside agent-index-core. Contributions and corrections welcome via the agent-index GitHub repository.*
+
+<!-- AIFS:FILE-END -->

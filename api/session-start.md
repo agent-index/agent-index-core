@@ -392,3 +392,5 @@ If `preferences.md` is readable but missing specific fields (e.g., `always_on_sk
 If a deprecation warning EOL date has already passed and the skill or task is still installed: surface the past-EOL notice as a high-priority notice, above other deprecation warnings but below hard failures.
 
 If multiple entries in the member index share the same effective alias (a collision that should have been caught at install time but wasn't): surface a collision warning in Step 6 naming both entries and recommend '@ai:prefs' to resolve. Register both entries but note the ambiguity — when the member invokes that alias, Claude should ask which they mean until the collision is resolved.
+
+<!-- AIFS:FILE-END -->

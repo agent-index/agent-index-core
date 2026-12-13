@@ -178,3 +178,5 @@ If the member invokes this skill mid-task while doing other work: provide a brie
 If the member asks about a collection or capability that is available in the marketplace but not installed in their org: explain what it is and what it does, but be clear that it is not installed. Direct them to talk to their org admin if they think it would be useful.
 
 If the member asks how to do something that agent-index genuinely cannot do: say so honestly. Do not stretch the system's capabilities to fit the question.
+
+<!-- AIFS:FILE-END -->

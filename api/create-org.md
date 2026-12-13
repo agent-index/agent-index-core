@@ -1218,3 +1218,5 @@ If a remote write fails partway through Step 8 (some files written, some not): s
 If the admin wants to use a backend not yet supported: surface: "Currently supported backends are Google Drive, Microsoft OneDrive/SharePoint, and Amazon S3. Support for additional backends is planned." Do not proceed with an unsupported backend.
 
 Emails are the canonical identity input — not an edge case.
+
+<!-- AIFS:FILE-END -->

@@ -25,5 +25,6 @@
   ],
   "optional_external_dependencies": [],
   "reads_from": "/shared/updates/",
-  "writes_to": null
+  "writes_to": null,
+  "_file_end": "AIFS:FILE-END"
 }

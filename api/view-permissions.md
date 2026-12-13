@@ -133,3 +133,5 @@ If the call returns `PATH_NOT_FOUND`: surface "No resource exists at `{path}`. D
 - **An email isn't in the members registry.** Could be an external collaborator, a removed member with stale grants, or a typo. Show the bare email; member can investigate.
 - **Inherited grants when called on the root path `/`.** The root has no parent; all grants are explicit by definition. Still works — `inherited_from: null` for everything.
 - **The path is outside agent-index's normal shape.** Works fine — the task isn't gated by category. If a member runs it on a random Drive folder they happen to have access to, it still answers correctly.
+
+<!-- AIFS:FILE-END -->

@@ -106,3 +106,5 @@ When you copy this template into your collection:
 1. Replace `{collection_name}` references with your actual collection name.
 2. Update the fallback behavior descriptions to match what your collection declares in `collection.json` `requires`.
 3. If your collection has multiple capability requirements (e.g., both `communications` and `document-storage`), this single file handles all of them — the binding name and capability type are parameters passed by the calling skill/task.
+
+<!-- AIFS:FILE-END -->

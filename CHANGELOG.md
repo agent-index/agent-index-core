@@ -29,7 +29,7 @@ The publish warns if you publish 4.3.0 without deploying the new adapter first (
 - **The admin's own install is kept current (outcome 19; finding 104, C2 #5, #6):** `templates/regenerate-bootstrap.md` Step 1.1 stamps the core version being published into your `agent-index.json` and the bootstrap zip; publish-updates 3.23.0 standing reconcile 6j stamps it without a new zip, and new Step 7.5 offers to update your own install at the end of a publish.
 - **Record-only publishes (outcome 18; CI-031 item 2, C2 #7):** a changed channel, or a ref at the same commit, is a publish that writes the published state, org-config provenance and the download manifest, with no update entry; asked first.
 - **`windows-prerequisites.md` (Kallista Salak):** one page listing what Windows members need; the Cowork plugin's message and the device-shell stop message link it.
-- **Core declares `"file_integrity": "sentinel-v1"` (outcome 16; C2 #14):** every core `.md`, `.json`, `.sh`, `.py` and `.js` file ends with the `AIFS:FILE-END` marker, and the CLAUDE.md template's "Truncated files" says a core file without it is re-fetched once, then not followed. apply-updates and create-org never copy `_file_end` into an `agent-index.json`.
+- **Core declares `"file_integrity": "sentinel-v1"` (outcome 16; C2 #14):** every core `.md`, `.json`, `.sh`, `.py` and `.js` file ends with the `AIFS:FILE-END` marker except `.claude/settings.json` (Claude Code rejects an unknown settings key, so `collection.json` lists it in the new `file_integrity_skip`, which developer 1.20.0 preflight Check 11 reads), and the CLAUDE.md template's "Truncated files" says a core file without it is re-fetched once, then not followed. apply-updates and create-org never copy `_file_end` into an `agent-index.json`.
 
 ### Changed
 - **Signing in (outcomes 1 to 6; bug c1a2, finding 150): a busy or unreachable sign-in is not a signed-out one.** The CLAUDE.md template's `needs_auth` rule checks the reason first: with `needs_auth: false`, or `credential_lock_busy`, `network_error`, `tls_or_proxy_error` or `credential_write_failed`, it neither signs in nor suggests `@ai:member-bootstrap`, and with no saved identity it carries on from local files and records the identity once a call gets through. A file call that hits a busy lock is retried once. session-start 3.5.0 (Kallista Salak's 3.4.1, `31f3855`, plus our Step 2 wording) says one line by reason and continues; a rejected sign-in gets one plain message. member-bootstrap 3.14.0, create-org 3.16.0 (Step 4), edit-org 3.6.0 and preferences-management 3.2.0 apply the same rule.
@@ -1660,3 +1660,5 @@ The contract change applies to all backends, but the v2.2.0 release ships the ne
 
 
 
+
+<!-- AIFS:FILE-END -->

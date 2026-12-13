@@ -48,3 +48,5 @@ None.
 
 ### Migration Notes
 - v2.0 → future versions: migration notes will be added here as new versions are published.
+
+<!-- AIFS:FILE-END -->

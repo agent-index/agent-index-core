@@ -66,3 +66,5 @@ Windows: `powershell -ExecutionPolicy Bypass -File "<install_root>\agent-index-c
 darwin/linux: `bash "<install_root>/agent-index-core/lib/clone/clone-repos.sh" "<install_root>/.agent-index/clone-manifest.json"`
 
 Exit codes: 0 all ok; 1 one or more repos failed (summary printed); 2 fatal (bad manifest).
+
+<!-- AIFS:FILE-END -->

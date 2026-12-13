@@ -131,3 +131,5 @@ Never cache results across invocations (other than via the optional `--persist` 
 - **All hosts time out simultaneously:** likely a complete network outage rather than allowlist drift. Surface "All hosts timed out. Check your internet connection rather than allowlist." Don't list every host.
 
 - **Schema version newer than expected:** surface and halt as in Step 1.
+
+<!-- AIFS:FILE-END -->

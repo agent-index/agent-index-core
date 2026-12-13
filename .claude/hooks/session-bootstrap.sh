@@ -157,3 +157,4 @@ else
     echo "No signed-in identity and no member workspace on this install. Call aifs_auth_status and act on its bootstrap field (ready: run session-start; needs_auth: sign in; needs_setup: member-bootstrap)."
   fi
 fi
+# AIFS:FILE-END

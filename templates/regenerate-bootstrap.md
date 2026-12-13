@@ -211,3 +211,5 @@ Surface to the admin:
 
 - core 3.5.0: Extracted into a shared subroutine. Previously inlined in `edit-org` Step 5 and referenced (without details) from `create-org` Step 12.
 - core 4.3.0: Step 1.1 version stamp (`<publish-version>`, finding 104); Step 7 reports a sharing listing it can't see instead of proposing a share.
+
+<!-- AIFS:FILE-END -->

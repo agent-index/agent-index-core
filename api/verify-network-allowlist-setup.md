@@ -49,3 +49,5 @@ None.
 
 ### Migration Notes
 - v1.0.1 (core 3.32.0): added the standard setup frontmatter and Upgrade Behavior section (preflight structural fix); no behaviour change.
+
+<!-- AIFS:FILE-END -->

@@ -50,3 +50,5 @@ None unless new runtime parameters are introduced in a future version.
 
 ### Migration Notes
 - v1.0 → future versions: migration notes will be added here as new versions are published.
+
+<!-- AIFS:FILE-END -->
