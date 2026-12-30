@@ -26,7 +26,7 @@ Exit codes: `0` ok; `2` invalid input or usage. On exit 2, stdout carries only
 
 | Command | Input | Output |
 |---|---|---|
-| `plan` | `{calling_task, purpose, confirmer: admin\|owner\|collection_admin, mode?: independent\|all_or_nothing, changes[], current: {resource → listing (+ owner?, location?)}, current_parent?: {resource → listing of its parent folder}, org: {backend, all_members_group, member_identities[]}}` | `{rows[], nothing_to_change, standard_rows[], high_impact_rows[], opt_in_rows[], consequence_lines[], table_markdown, confirmation_prompt}` |
+| `plan` | `{calling_task, purpose, confirmer: admin\|owner\|collection_admin, mode?: independent\|all_or_nothing, changes[], current: {resource → listing (+ owner?, location?)}, current_parent?: {resource → listing of its parent folder}, org: {backend, all_members_group, member_identities[]}}` | `{rows[], nothing_to_change, standard_rows[], high_impact_rows[], opt_in_rows[], consequence_lines[], table_markdown, confirmation_prompt}`. A share that would be skipped as already in effect while a proposed `unshare` in the same table may remove that access (same recipient, or the all-members group for access through it; same item or a folder above it, or any `id:` item) is proposed instead, with `relies_on_removed: [row numbers]`; rows are renumbered so it comes after them (finding 161). Apply rows in row-number order. |
 | `verify` | `{plan: <plan output>, confirmation: {standard: all\|none, declined_rows[], high_impact_confirmed[]}, apply_results: {row → {ok:true, result} \| {ok:false, error:{code,message}}}, post: {resource → listing (+ owner?) \| {error}}, post_parent?: {resource → listing of its parent folder}}` | `{run_result: complete\|partial\|none, rows[] (with final state), needs_recheck, revert_offer, summary_lines[]}` |
 | `record` | `{run: {calling_task, purpose, confirmer_role, backend, rows, run_result, confirmation_text?, per_row_confirmations?, ts?, run_id?}}` | `{line}`: one JSONL line for `members/{hash}/state/permission-changes.jsonl` |
 
@@ -76,6 +76,6 @@ tenant first (findings 72, 75).
 
 ## Tests
 
-`node --test lib/permission-changes/permission-changes.test.js` runs Phase U of `retire-permission-helper-test-plan.md` and the core 4.3.0 listing cases P-U1 to P-U21 and opt-in cases O-U1 to O-U5.
+`node --test lib/permission-changes/permission-changes.test.js` runs Phase U of `retire-permission-helper-test-plan.md` and the core 4.3.0 listing cases P-U1 to P-U21 and opt-in cases O-U1 to O-U5, and finding 161's U19 to U26, V14 and V15.
 
 <!-- AIFS:FILE-END -->

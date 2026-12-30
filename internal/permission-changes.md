@@ -134,6 +134,10 @@ write it to `<project_dir>/outputs/permission-changes.js`, and run that copy.
   errors to the caller. They are authoring errors, not something to work around.
 - **`nothing_to_change: true`:** tell the person *"No permission changes needed — everything is
   already in effect."* Record the run (Step 8) and return `complete`.
+- A share is not skipped as already in effect when the same table removes that person's access
+  (or, for access through the all-members group, the group's) on the same item or a folder above
+  it, or when that can't be told (`id:` items): it is proposed, numbered after the row that removes
+  the access, and the table says which row that is (`relies_on_removed`, finding 161).
 
 ## Step 4: Show the table
 
@@ -191,7 +195,7 @@ Keep the person's confirmation reply verbatim for the record.
 
 ## Step 6: Apply
 
-Apply confirmed rows **in table order**, one call each, under the person's own session:
+Apply confirmed rows **in row-number order** (#1, #2, …), whichever section of the table shows them, one call each, under the person's own session:
 
 | op | Call |
 |---|---|
