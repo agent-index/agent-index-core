@@ -98,7 +98,8 @@ What actually changed is recorded by the backend's own activity log (Drive Activ
 | Ownership transfer | My Drive only. Drive emails the new owner, who must accept → `awaiting_recipient` until they do. Shared Drive → `unsupported` | `unsupported` (`NOT_IMPLEMENTED`) |
 | Owner in `aifs_get_permissions` | My Drive owner reported with role `owner` (adapter fix `getpermsownerwriter`) | n/a |
 | Propagation | Changes can take a few seconds to appear; the procedure rechecks before declaring `verify_mismatch` | Same |
-| Inherited result | A child folder's grant can show only as inherited from a parent an earlier row of the same run granted; an inherited role at or above the requested one then counts as applied, unless the run also removes that person's access (finding 93) | Same |
+| Inherited result | A child folder's grant can show only as inherited from a parent an earlier row of the same run granted; an inherited role at or above the requested one then counts as applied, unless the run also removes that person's access (finding 93); a share is never skipped as already in effect when the same table removes the access it relies on (finding 161) | Same |
+| Permission ids | One id per person or group across items: the same `permission_id` appears on every folder they're shared on, so identify a grant by item and id | Per item; don't compare ids across items |
 
 ### Share recipients are the resolved `sharing_identity`, not the roster email
 
@@ -218,6 +219,8 @@ Example: `bill@example.com` → SHA256 → `a7f3b2c1d4e5f698...` → `a7f3b2c1d4
 ### Member-index records
 
 `member-index.json` → **`applied_commits`** (core 4.3.0): an object keyed by **repo name** (the key the clone record `.agent-index/clone-resolution.json` `repos{}` uses), each value the 40-hex commit applied, for example `{"agent-index-core": "b4a0a9b…", "agent-index-marketplace-projects": "85b550a…"}`. apply-updates Step 6 writes it in the same write as `last_applied_update`, for every applied operation that carried a commit: `core-update` → `agent-index-core`, `marketplace-update` → `agent-index-marketplace`, a collection operation → the last path segment (without `.git`) of the collection's `repo_url` (else `agent-index-marketplace-{collection}`). An adapter bundle is not recorded here (it carries a checksum, not a commit). A key that isn't a repo name (a URL written by an earlier run) is rewritten to its last path segment.
+
+`member-index.json` → **`known_capabilities`** (core 4.3.0, cp-01a): an object keyed by collection name, each value the capability names in that collection's `collection.json` `api[]` at the last sync; apply-updates' manifest-sync step 8 compares against it to name capabilities a collection update adds (the first sync only records it). Each installed entry's **`dependency_status`** and **`missing_dependencies`** follow the capability's `manifest.json` (manifest-sync step 7 and org-setup's upgrade step 9 write them, also when missing; cp-06).
 
 ---
 
