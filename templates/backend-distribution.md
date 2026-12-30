@@ -1,6 +1,6 @@
 # Subroutine: backend-distribution
 
-**Type:** shared subroutine (Release C). Defines the org-backend distribution layer: the `/shared/dist/` layout, the `manifest.json` schema (the org's version authority), the **publish** flow (admin side — `create-org`, `publish-updates`), and the **read+verify** contract (member side — `apply-updates`, `check-updates`, `member-bootstrap`). Members read everything here; **never** from github.com.
+**Type:** shared subroutine (Release C). Defines the org-backend distribution layer: the `/shared/dist/` layout, the `manifest.json` schema (the org's version authority), the **publish** flow (admin side — `create-org`, `publish-updates`), and the **read+verify** contract (member side — `check-updates`; `apply-updates` and `member-bootstrap` follow the update log and read the collection folders, not `/shared/dist/`, cp-12 (f)). Members never read from github.com.
 
 ## Layout
 ```
@@ -37,7 +37,7 @@ There is no `binaries/` folder since core 4.0.0 (the permission helper was remov
 
 **Who rewrites the manifest (finding 74).** Only `create-org` Step 11 and `publish-updates` Step 6.5 write `manifest.json`. In publish-updates, published-state is written in Step 5, before 6.5, so it matches org-config and the assert holds. create-org Step 11 runs before Step 11.6 seeds published-state from the same org-config, so there the assert compares against org-config only. Tasks that change installed collections outside a publish — `download-collection`, `install-collection`, `upgrade-collection` — **do not republish `/shared/dist/`**: a collection they just installed or upgraded isn't in published-state until the next publish, so the assert would abort, and the manifest says what has been *published to members*, which that collection hasn't been yet. They tell the admin to run `@ai:publish-updates`, whose Step 6.5 brings the manifest up to date along with the update-log entry that tells members about the change.
 
-`manifest.json` — not GitHub HEAD — is the answer to "what version is this org on, and is my copy correct." `check-updates` compares the member's installed state against it; `apply-updates`/`member-bootstrap` fetch artifacts by `path` and verify `sha256` before use.
+`manifest.json` — not GitHub HEAD — is the answer to "what version is this org on, and is my copy correct." `check-updates` compares the member's installed state against it and verifies each artifact's `sha256` before use; `apply-updates`/`member-bootstrap` don't read it (they follow the update log).
 
 ## Canonical SHA-256 (MANDATORY — read this before computing any manifest SHA)
 The manifest SHA and the member's verification SHA **must be byte-identical**, or the integrity gate rejects every member (the `manifestsha` failure: a manifest recorded `412094b4…` while members hashing the stored bytes got `e1d549e4…`). The mismatch came from hashing **shell-captured `aifs_read` stdout, which appends a trailing newline**, instead of the artifact's stored bytes. The canonical rule, applied **identically on both the publish side and the member side**:
@@ -57,8 +57,8 @@ Precondition (process-enforced): the admin's local clones are present and at the
 3. Rewrite `manifest.json` with the new `org_release_tag`, `channel`/`channel_head`/`sources` (what the backend holds, as the schema note above says), artifact SHAs, and collection versions; verify it reads back + parses. **Round-trip self-check:** after writing, re-verify at least the `infrastructure-directory.json` entry via the member-side recipe and confirm it matches the value just written — if it doesn't, the publish computed the SHA wrong; abort and fix rather than shipping a manifest members will reject.
 Idempotent: an unchanged artifact is a no-op; safe to re-run after a partial failure.
 
-## Read + verify contract (member side — apply-updates, check-updates, member-bootstrap)
-This gate is **mandatory and must actually run** — historically `check-updates`/`apply-updates` compared version numbers but never hashed the artifacts, so the integrity property the model promises did not exist (`shagateunimplemented`). Implement it:
+## Read + verify contract (member side — check-updates)
+`apply-updates` and `member-bootstrap` don't read `/shared/dist/` (they follow the update log and read the collection folders), so this contract is `check-updates`'. This gate is **mandatory and must actually run** — historically `check-updates`/`apply-updates` compared version numbers but never hashed the artifacts, so the integrity property the model promises did not exist (`shagateunimplemented`). Implement it:
 1. `aifs_read("/shared/dist/manifest.json")` **first** — this is the authority.
 2. To use a directory: `aifs_read` it from `/shared/dist/<path>`, compute SHA-256 **per the Canonical SHA-256 rule (stat `size` + `head -c` truncation)**, **compare to the manifest entry; refuse to use it on mismatch** (surface a clear "backend artifact corrupt/stale — ask your admin to re-publish via `@ai:update`"). Never fetch the artifact from GitHub. Do not silently downgrade a mismatch to a version-only check.
 

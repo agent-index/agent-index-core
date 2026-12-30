@@ -203,7 +203,7 @@ Member identity is resolved by computing SHA-256 of the member's lowercase email
 ## Important Constraints
 
 - Never modify collection directories on the remote filesystem — they are read-only references
-- Never write outside the current member's local workspace (`members/{hash}/`) and `/shared/` on remote
+- Never write outside the current member's local workspace (`members/{hash}/`) and `/shared/` on remote, except where the task being run declares the location (its `writes_to`, or an `id:` item the org's catalog gives you as owner or writer)
 - Never write inside `members/{hash}/installed/` — the installer owns it and replaces it on every upgrade
 - Always read skill/task definitions before executing them
 - Always get member confirmation before making changes
