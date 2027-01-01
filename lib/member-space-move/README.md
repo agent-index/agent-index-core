@@ -109,15 +109,24 @@ with that reason in `detail`), `inventory_missing` (`copy` without a full invent
 before its state; `next` names the mode to run) and `no_record` (a mode that needs the progress record
 found none). `member_lines` are ready-to-show lines with names, for the member only.
 
+Core 4.3.0 round-1 fixes (03h): `counts.folders_done` (folders made in the new space so far);
+a `partial` inventory's counts are what it has listed so far. A `catch-up` holds the member lines of
+its `partial` calls in the local `state/space-move/pending-lines.json` and returns them all with the
+call that finishes (`ok` or `stopped`); a call without `continue: true` drops a leftover file, so show
+the finishing call's `member_lines`. The final `switch` result has `summary.shared_items[]`
+(`{path, web_url}` for each re-shared item; no names) for the member to send on, and
+`summary.people` (how many people the confirmed rows cover). A copy the backend reports done is
+looked at again (2, 3 and 5 s) before it counts as not landed.
+
 ## Files
 
-Remote: the new space and its `.space-move/progress.json` (private to the member, holds names; each
+Remote: the new space and its `.space-move/progress.json` (readable by anyone given read access to the whole new space; it holds the confirmed sharing rows with names only until `post_switch_catch_up` is `done`, then `regrant.trimmed` counts instead; each
 `copies[]` entry may hold `pending_write`, a hash of the bytes of the move's last link rewrite whose
 result wasn't confirmed, so a copy holding exactly those bytes is taken as the move's own write, not
 an edit; it is cleared once a rewrite or an over-write settles it), the
 handshake `/shared/members/artifacts/{hash}/member-folder.json` (gains `move: {cut_off, switched}`;
 other keys kept) and the move report `space-move-report.json` beside it (ids, revisions, times,
-`/shared/` paths and enums only, never names: `other_saves_replaced` and `pointers_not_rewritten` hold
+`/shared/` paths and enums only, never names; `carried[]` is rebuilt from the record on every write, so an entry the record doesn't hold is dropped: `other_saves_replaced` and `pointers_not_rewritten` hold
 `/shared/` paths only, also from an earlier report, and a same-moment save on a private copy stays in
 the record and `member_lines`; `pointers_not_rewritten[].reason` is one of `refused`, `conflict`,
 `no_revision`, `unrecognised`, `record_mismatch` and `not_checked`; `pending_why[]`, while
