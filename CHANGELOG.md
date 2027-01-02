@@ -72,6 +72,7 @@ The publish warns if you publish 4.3.0 without deploying the new adapter first (
 - **The move's working record keeps no names once the move is finished** (finding 176); **the move report's carried list comes from the member's own record only, and the admin's publish trusts a handshake or report only when the member saved it last** (finding 178); **after the switch the member gets the new links of the items they re-shared** (finding 179).
 - **apply-updates:** a new-collection line for a collection you already have is an update, and a collection you decline is left alone (finding 166); short collection keys in `applied_commits` are folded into repo names (finding 167); declining a plan with a core update puts your version back (finding 168).
 - **publish-updates:** a downloaded collection that isn't set up yet is no longer published to members, and the dist manifest's `sources` keys are repo names (finding 165); the old-space report counts conflict copies.
+- **publish-updates on Google Drive asks the adapter who last saved a move record** (`resolve_modified_by`), so a moved member's old space can show as ready to archive; it tells "couldn't tell who saved it" apart from "someone else saved it", and a move report it doesn't trust gives no links (finding 182, our round).
 
 ### On older adapters
 On gdrive 2.12.0 / onedrive 2.8.0, core 4.3.0 works, but: there is no busy-lock handling (OneDrive treats every renewal failure as expired), the private-space move isn't offered, the old permission listing is accepted, there is no no-paste sign-in, and unknown arguments only warn. Below 2.12.0 / 2.8.0, converted collections are held back and converted tasks stop with the update message.
@@ -85,7 +86,7 @@ On gdrive 2.12.0 / onedrive 2.8.0, core 4.3.0 works, but: there is no busy-lock 
 - **Moving a channel org back to a release:** after an org moves from a distribution channel back to a lower release, the local version stays above the org's, so `@ai:update` shows Migration 5's "not lowering it" line on every run (maintainers' FINDINGS 155).
 - **Adapter offered before the publish:** between an `@ai:edit-org` adapter deploy and the publish, `@ai:update`'s optional adapter offer can install the bootstrap zip's adapter, which may be newer than the one offered. Publish straight after deploying (maintainers' FINDINGS 155).
 - **Move report trust:** the admin's check trusts a report the member saved last; someone with edit access to the member's whole new space could still edit the move's working record (finding 178). Locking each member's shared folder down is for a later release (finding 180).
-- **OneDrive, several agent-index processes at once:** a rare credential-lock timeout seen with five processes on Windows in our round is being watched (finding 163).
+- **Google Drive, group-only access:** a member who reaches their artifacts folder only through a group can't be matched to the move record's saver, so the admin reads "couldn't tell who saved it" and checks that old space by hand (finding 182).
 - **Moved private projects:** a collaborator re-shared a private project gets its new link from the member; their own agent-index tasks don't find the project's new address (finding 179).
 
 ## [4.2.0] — 2026-11-20 — org locations by plain path (CI-025)
